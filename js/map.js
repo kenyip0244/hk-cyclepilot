@@ -122,7 +122,9 @@ export class CycleMapEngine {
     this.osmHazardsGeoJSON = { type: 'FeatureCollection', features: Array.from(this.featureStore.hazards.values()) };
     this.osmStepsGeoJSON = { type: 'FeatureCollection', features: [] };
     this.osmPoiGeoJSON = { type: 'FeatureCollection', features: [] };
-    this.activeRouteGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.fullRouteCoords = [];
+    this.traveledRouteGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.remainingRouteGeoJSON = { type: 'FeatureCollection', features: [] };
 
     this.waypointMarkers = [];
     this.gpsMarker = null;
@@ -149,8 +151,11 @@ export class CycleMapEngine {
 
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 
-    // Re-attach custom icons & all cycle layers on initial load AND every Day/Night theme switch
+    // Re-attach custom icons, dark-mode contrast boost & all cycle/route layers on every style.load
     this.map.on('style.load', () => {
+      if (this.theme === 'dark') {
+        this._enhanceDarkMapLegibility();
+      }
       this._setupCustomIcons();
       this._setupDataLayers();
       if (!this._interactionsBound) {
@@ -190,7 +195,44 @@ export class CycleMapEngine {
   }
 
   /**
-   * Generate crisp Canvas icon images for MapLibre symbol layers (Parking P, Amber Hazard, Red Steps, POIs).
+   * Boost road, building, shoreline & Chinese street label contrast in OpenFreeMap Dark
+   * so night cycling remains crystal clear outdoors.
+   */
+  _enhanceDarkMapLegibility() {
+    if (!this.map) return;
+    const layers = this.map.getStyle()?.layers || [];
+    for (const layer of layers) {
+      const id = (layer.id || '').toLowerCase();
+      try {
+        if (layer.type === 'background') {
+          this.map.setPaintProperty(layer.id, 'background-color', '#111c2e');
+        } else if (layer.type === 'fill' && id.includes('water')) {
+          this.map.setPaintProperty(layer.id, 'fill-color', '#0a192f');
+        } else if (layer.type === 'fill' && id.includes('building')) {
+          this.map.setPaintProperty(layer.id, 'fill-color', '#24344d');
+          this.map.setPaintProperty(layer.id, 'fill-outline-color', '#3b5273');
+        } else if (layer.type === 'fill-extrusion' && id.includes('building')) {
+          this.map.setPaintProperty(layer.id, 'fill-extrusion-color', '#263854');
+        } else if (
+          layer.type === 'line' &&
+          /(road|highway|street|path|track|bridge|tunnel|motorway|trunk|primary|secondary|tertiary)/.test(id) &&
+          !id.includes('casing')
+        ) {
+          const isMajor = /(motorway|trunk|primary)/.test(id);
+          this.map.setPaintProperty(layer.id, 'line-color', isMajor ? '#64748b' : '#475569');
+        } else if (layer.type === 'symbol' && layer.layout && layer.layout['text-field']) {
+          this.map.setPaintProperty(layer.id, 'text-color', '#f1f5f9');
+          this.map.setPaintProperty(layer.id, 'text-halo-color', '#0f172a');
+          this.map.setPaintProperty(layer.id, 'text-halo-width', 1.6);
+        }
+      } catch (_) {
+        // Ignore paint properties unsupported on specific vector sub-layers
+      }
+    }
+  }
+
+  /**
+   * Generate crisp Canvas icon images for MapLibre symbol layers (Parking P, Amber Hazard, Red Steps, POIs, Route Arrows).
    */
   _setupCustomIcons() {
     const makeBadgeIcon = (id, bg, text, border = '#FFFFFF') => {
@@ -219,12 +261,36 @@ export class CycleMapEngine {
       this.map.addImage(id, { width: size, height: size, data: imgData.data }, { pixelRatio: 2 });
     };
 
+    const makeRouteArrowIcon = () => {
+      const id = 'icon-route-arrow';
+      if (this.map.hasImage(id)) return;
+      const size = 28;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      // Right-pointing chevron (MapLibre rotates it automatically along line direction)
+      ctx.beginPath();
+      ctx.moveTo(8, 5);
+      ctx.lineTo(21, 14);
+      ctx.lineTo(8, 23);
+      ctx.lineTo(12, 14);
+      ctx.closePath();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      const imgData = ctx.getImageData(0, 0, size, size);
+      this.map.addImage(id, { width: size, height: size, data: imgData.data }, { pixelRatio: 2 });
+    };
+
     makeBadgeIcon('icon-parking', '#2563EB', 'P');
     makeBadgeIcon('icon-hazard', '#F59E0B', '!');
     makeBadgeIcon('icon-steps', '#EF4444', '✕');
     makeBadgeIcon('icon-toilet', '#0284C7', 'WC');
     makeBadgeIcon('icon-water', '#0EA5E9', '💧');
     makeBadgeIcon('icon-store', '#7C3AED', '24');
+    makeRouteArrowIcon();
   }
 
   _setupDataLayers() {
@@ -238,20 +304,21 @@ export class CycleMapEngine {
 
     addOrUpdateSource('official-tracks', this.officialTracksGeoJSON);
     addOrUpdateSource('osm-shared', this.osmSharedGeoJSON);
-    addOrUpdateSource('active-route', this.activeRouteGeoJSON);
     addOrUpdateSource('parking-points', this.parkingGeoJSON);
     addOrUpdateSource('hazard-points', this.osmHazardsGeoJSON);
     addOrUpdateSource('steps-points', this.osmStepsGeoJSON);
     addOrUpdateSource('poi-points', this.osmPoiGeoJSON);
+    addOrUpdateSource('route-traveled', this.traveledRouteGeoJSON);
+    addOrUpdateSource('route-remaining', this.remainingRouteGeoJSON);
 
-    // 1. Official HK Cycle Track (Emerald Green #10B981, width 4px + soft casing)
+    // Z-ORDER 1: Official / Dedicated HK Cycle Track (Emerald Green #10B981, width 4px)
     if (!this.map.getLayer('official-tracks-casing')) {
       this.map.addLayer({
         id: 'official-tracks-casing',
         type: 'line',
         source: 'official-tracks',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#064E3B', 'line-width': 6.5, 'line-opacity': 0.35 }
+        paint: { 'line-color': '#064E3B', 'line-width': 6.5, 'line-opacity': 0.4 }
       });
     }
     if (!this.map.getLayer('official-tracks-line')) {
@@ -264,7 +331,7 @@ export class CycleMapEngine {
       });
     }
 
-    // 2. OSM Shared / Recommended Cycleway (Sky-Blue #3B82F6 Dashed)
+    // Z-ORDER 2: OSM Shared / Recommended Cycleway (Sky-Blue #3B82F6 Dashed)
     if (!this.map.getLayer('osm-shared-line')) {
       this.map.addLayer({
         id: 'osm-shared-line',
@@ -280,27 +347,65 @@ export class CycleMapEngine {
       });
     }
 
-    // 3. Active Calculated Multi-Waypoint Route (High-Contrast Nav Blue / Bright Emerald Casing)
-    if (!this.map.getLayer('active-route-casing')) {
+    // Z-ORDER 3: Traveled / Passed Route (Semi-transparent Slate Blue #94A3B8)
+    if (!this.map.getLayer('route-traveled-line')) {
       this.map.addLayer({
-        id: 'active-route-casing',
+        id: 'route-traveled-line',
         type: 'line',
-        source: 'active-route',
+        source: 'route-traveled',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#FFFFFF', 'line-width': 10, 'line-opacity': 0.9 }
-      });
-    }
-    if (!this.map.getLayer('active-route-line')) {
-      this.map.addLayer({
-        id: 'active-route-line',
-        type: 'line',
-        source: 'active-route',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#2563EB', 'line-width': 6.5, 'line-opacity': 0.98 }
+        paint: {
+          'line-color': '#94A3B8',
+          'line-width': 5.5,
+          'line-opacity': 0.55
+        }
       });
     }
 
-    // 4. Official Bicycle Parking ("P" Blue Circle #2563EB)
+    // Z-ORDER 4: Remaining / Active Forward Route (Deep Blue Casing + Bright Nav Blue + White Arrows)
+    if (!this.map.getLayer('route-remaining-casing')) {
+      this.map.addLayer({
+        id: 'route-remaining-casing',
+        type: 'line',
+        source: 'route-remaining',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': this.theme === 'dark' ? '#FFFFFF' : '#1E40AF',
+          'line-width': 10.5,
+          'line-opacity': 0.92
+        }
+      });
+    }
+    if (!this.map.getLayer('route-remaining-line')) {
+      this.map.addLayer({
+        id: 'route-remaining-line',
+        type: 'line',
+        source: 'route-remaining',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': this.theme === 'dark' ? '#0EA5E9' : '#3B82F6',
+          'line-width': 6.5,
+          'line-opacity': 1
+        }
+      });
+    }
+    if (!this.map.getLayer('route-remaining-arrows')) {
+      this.map.addLayer({
+        id: 'route-remaining-arrows',
+        type: 'symbol',
+        source: 'route-remaining',
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 56,
+          'icon-image': 'icon-route-arrow',
+          'icon-size': 0.78,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true
+        }
+      });
+    }
+
+    // Z-ORDER 5: Facility Symbols (Parking P, Hazards, Steps, Supply POIs)
     if (!this.map.getLayer('parking-layer')) {
       this.map.addLayer({
         id: 'parking-layer',
@@ -315,7 +420,6 @@ export class CycleMapEngine {
       });
     }
 
-    // 5. Dismount / Cycle Ramp Warning Markers (Amber #F59E0B)
     if (!this.map.getLayer('hazards-layer')) {
       this.map.addLayer({
         id: 'hazards-layer',
@@ -329,7 +433,6 @@ export class CycleMapEngine {
       });
     }
 
-    // 6. Steps / No-Cycle Obstacles (Coral Red #EF4444)
     if (!this.map.getLayer('steps-layer')) {
       this.map.addLayer({
         id: 'steps-layer',
@@ -860,19 +963,22 @@ out geom;
   }
 
   /**
-   * Draw active multi-waypoint route and numbered bubble markers (起, 1, 2, 終).
+   * Draw active multi-waypoint route (all remaining initially) and numbered bubble markers (起, 1, 2, 終).
    */
   renderRoute(routeData) {
     if (!this.map) return;
 
-    this.activeRouteGeoJSON = routeData
+    this.fullRouteCoords = routeData?.coordinates ? routeData.coordinates.slice() : [];
+    this.traveledRouteGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.remainingRouteGeoJSON = routeData
       ? {
           type: 'FeatureCollection',
           features: [{ type: 'Feature', properties: {}, geometry: routeData.geometry }]
         }
       : { type: 'FeatureCollection', features: [] };
 
-    this.map.getSource('active-route')?.setData(this.activeRouteGeoJSON);
+    this.map.getSource('route-traveled')?.setData(this.traveledRouteGeoJSON);
+    this.map.getSource('route-remaining')?.setData(this.remainingRouteGeoJSON);
 
     // Clear old waypoint markers
     this.waypointMarkers.forEach((m) => m.remove());
@@ -911,6 +1017,100 @@ out geom;
         maxZoom: 16
       });
     }
+  }
+
+  /**
+   * Project current GPS / simulated coordinate onto the active route polyline,
+   * splitting it live into Traveled (gray-blue) vs Remaining (high-contrast bright blue + arrows).
+   * Returns exact remaining polyline distance in meters.
+   */
+  updateRouteProgress(lat, lng) {
+    const coords = this.fullRouteCoords;
+    if (!this.map || !coords || coords.length < 2) return null;
+
+    const cosLat = Math.cos((lat * Math.PI) / 180);
+    let bestDistSq = Infinity;
+    let bestSeg = 0;
+    let bestT = 0;
+    let bestProj = coords[0];
+
+    for (let i = 0; i < coords.length - 1; i++) {
+      const ax = coords[i][0] * cosLat;
+      const ay = coords[i][1];
+      const bx = coords[i + 1][0] * cosLat;
+      const by = coords[i + 1][1];
+      const px = lng * cosLat;
+      const py = lat;
+
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      let t = 0;
+      if (lenSq > 0) {
+        t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+      }
+
+      const projX = ax + t * dx;
+      const projY = ay + t * dy;
+      const distSq = (px - projX) * (px - projX) + (py - projY) * (py - projY);
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestSeg = i;
+        bestT = t;
+        bestProj = [
+          coords[i][0] + t * (coords[i + 1][0] - coords[i][0]),
+          coords[i][1] + t * (coords[i + 1][1] - coords[i][1])
+        ];
+      }
+    }
+
+    const traveledCoords = [...coords.slice(0, bestSeg + 1), bestProj];
+    const remainingCoords = [bestProj, ...coords.slice(bestSeg + 1)];
+
+    this.traveledRouteGeoJSON =
+      traveledCoords.length >= 2
+        ? {
+            type: 'FeatureCollection',
+            features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: traveledCoords } }]
+          }
+        : { type: 'FeatureCollection', features: [] };
+
+    this.remainingRouteGeoJSON =
+      remainingCoords.length >= 2
+        ? {
+            type: 'FeatureCollection',
+            features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: remainingCoords } }]
+          }
+        : { type: 'FeatureCollection', features: [] };
+
+    this.map.getSource('route-traveled')?.setData(this.traveledRouteGeoJSON);
+    this.map.getSource('route-remaining')?.setData(this.remainingRouteGeoJSON);
+
+    // Compute exact remaining distance along polyline
+    let remMeters = 0;
+    for (let i = 1; i < remainingCoords.length; i++) {
+      remMeters += haversineMeters(
+        remainingCoords[i - 1][1],
+        remainingCoords[i - 1][0],
+        remainingCoords[i][1],
+        remainingCoords[i][0]
+      );
+    }
+    return remMeters;
+  }
+
+  /**
+   * Restore full route highlight when exiting navigation mode.
+   */
+  resetRouteProgress() {
+    if (!this.map || this.fullRouteCoords.length < 2) return;
+    this.traveledRouteGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.remainingRouteGeoJSON = {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: this.fullRouteCoords } }]
+    };
+    this.map.getSource('route-traveled')?.setData(this.traveledRouteGeoJSON);
+    this.map.getSource('route-remaining')?.setData(this.remainingRouteGeoJSON);
   }
 
   updateUserLocation(lat, lng, heading = 0, followCamera = false) {

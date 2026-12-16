@@ -47,29 +47,35 @@
 
 [data-theme="dark"] {
   --bg-app: #0f172a;
-  --surface-glass: rgba(15, 23, 42, 0.86);
-  --surface-solid: #1e293b;
-  --surface-subtle: rgba(30, 41, 59, 0.9);
-  --surface-input: rgba(30, 41, 59, 0.96);
-  --border-glass: rgba(148, 163, 184, 0.2);
-  --border-strong: rgba(148, 163, 184, 0.34);
+  --surface-glass: rgba(15, 23, 42, 0.92);
+  --surface-solid: #0f172a;
+  --surface-subtle: rgba(30, 41, 59, 0.94);
+  --surface-input: rgba(30, 41, 59, 0.98);
+  --border-glass: rgba(148, 163, 184, 0.28);
+  --border-strong: rgba(148, 163, 184, 0.45);
 
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
 
-  --emerald-soft: rgba(16, 185, 129, 0.22);
-  --blue-soft: rgba(59, 130, 246, 0.24);
-  --amber-soft: rgba(245, 158, 11, 0.22);
-  --red-soft: rgba(239, 68, 68, 0.22);
+  --emerald-500: #10b981;
+  --emerald-600: #10b981;
+  --emerald-700: #34d399;
+  --emerald-soft: rgba(16, 185, 129, 0.24);
 
-  --nav-banner-bg: linear-gradient(135deg, #022c22 0%, #064e3b 60%, #0f172a 100%);
-  --nav-then-bg: rgba(15, 23, 42, 0.96);
+  --blue-500: #38bdf8;
+  --blue-600: #0ea5e9;
+  --blue-soft: rgba(14, 165, 233, 0.24);
+  --amber-soft: rgba(245, 158, 11, 0.25);
+  --red-soft: rgba(239, 68, 68, 0.25);
+
+  --nav-banner-bg: linear-gradient(135deg, #022c22 0%, #065f46 58%, #0c4a6e 100%);
+  --nav-then-bg: rgba(15, 23, 42, 0.97);
   --nav-text: #f8fafc;
 
-  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.45);
-  --shadow-fab: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-sheet: 0 -10px 36px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 12px 34px rgba(0, 0, 0, 0.58);
+  --shadow-fab: 0 6px 22px rgba(0, 0, 0, 0.55);
+  --shadow-sheet: 0 -10px 38px rgba(0, 0, 0, 0.65);
 }
 
 /* Base Reset */
@@ -1386,6 +1392,7 @@ input {
   border: 2.5px solid #ffffff;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.4);
   cursor: pointer;
+  z-index: 5;
 }
 
 .wp-map-marker span {
@@ -1407,11 +1414,12 @@ input {
   background: #ef4444;
 }
 
-/* GPS User Puck */
+/* GPS User Puck (always above waypoint markers & route lines) */
 .gps-puck {
   width: 24px;
   height: 24px;
   position: relative;
+  z-index: 12;
 }
 
 .gps-puck-core {

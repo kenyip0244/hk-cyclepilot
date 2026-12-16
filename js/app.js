@@ -758,6 +758,7 @@ class CyclePilotApp {
       this._setSheetState('collapsed');
     }
 
+    this.mapEngine.resetRouteProgress();
     this.mapEngine.setViewMode3D(false);
     this.state.is3D = false;
     this.dom.btnViewMode.classList.remove('active');
@@ -832,6 +833,7 @@ class CyclePilotApp {
 
     this.state.userLocation = { ...this.state.userLocation, lat, lng, heading, speedKmh };
     this.mapEngine.updateUserLocation(lat, lng, heading, true);
+    const projectedRemDist = this.mapEngine.updateRouteProgress(lat, lng);
 
     // Advance step index when passing maneuver location
     const steps = route.steps;
@@ -882,7 +884,11 @@ class CyclePilotApp {
     // Update Speedometer & ETA HUD
     const endPt = route.waypoints[route.waypoints.length - 1];
     const remDist =
-      remainingMeters !== null ? remainingMeters : haversineMeters(lat, lng, endPt.lat, endPt.lng);
+      remainingMeters !== null
+        ? remainingMeters
+        : projectedRemDist !== null
+        ? projectedRemDist
+        : haversineMeters(lat, lng, endPt.lat, endPt.lng);
     const speedForEta = Math.max(10, speedKmh > 4 ? speedKmh : this.state.cruiseSpeedKmh);
     const remMin = Math.max(1, Math.round((remDist / 1000 / speedForEta) * 60));
     const etaDate = new Date(Date.now() + remMin * 60000);
