@@ -39,7 +39,7 @@ class CyclePilotApp {
       is3D: false,
       showParking: true,
       showSupplyPOIs: false,
-      sheetState: 'collapsed',
+      sheetState: 'half',
       userLocation: { lat: 22.4264, lng: 114.2108, heading: 0, speedKmh: 0, isRealGps: false },
       waypoints: [
         { id: this._uid(), name: '我的目前 GPS 位置', lat: 22.4264, lng: 114.2108, isGps: true },
@@ -68,6 +68,7 @@ class CyclePilotApp {
     this._initMap();
     this._bindEvents();
     this._initBottomSheetDrag();
+    this._setSheetState('half');
     this._renderWaypoints();
     this._initGeolocation();
     this._registerServiceWorker();
@@ -80,8 +81,9 @@ class CyclePilotApp {
 
   _cacheDom() {
     this.dom = {
-      planningPanel: document.getElementById('planning-panel'),
-      btnCollapsePlan: document.getElementById('btn-collapse-plan'),
+      topMiniBar: document.getElementById('top-mini-bar'),
+      btnStatusLegend: document.getElementById('btn-status-legend'),
+      legendPopover: document.getElementById('legend-popover'),
       btnQuickSync: document.getElementById('btn-quick-sync'),
       dataStatusBadge: document.getElementById('data-status-badge'),
       waypointsContainer: document.getElementById('waypoints-container'),
@@ -121,8 +123,8 @@ class CyclePilotApp {
       btnSearchPickMap: document.getElementById('btn-search-pick-map'),
       searchResultsArea: document.getElementById('search-results-area'),
 
-      // Full-HK Sync Modal
-      syncModal: document.getElementById('sync-modal'),
+      // Full-Screen Sync Overlay (visible by default on launch)
+      syncModal: document.getElementById('sync-overlay'),
       syncStatusText: document.getElementById('sync-status-text'),
       syncProgressFill: document.getElementById('sync-progress-fill'),
       syncProgressPct: document.getElementById('sync-progress-pct'),
@@ -138,14 +140,14 @@ class CyclePilotApp {
       themeIcon: document.getElementById('theme-icon'),
       btnGpsCenter: document.getElementById('btn-gps-center'),
 
-      // Bottom Sheet
+      // Bottom Sheet (Planner + Preview + Navigating)
       bottomSheet: document.getElementById('bottom-sheet'),
       sheetHandle: document.getElementById('sheet-handle'),
-      sheetIdle: document.getElementById('sheet-idle'),
-      idleLayerStats: document.getElementById('idle-layer-stats'),
+      sheetPlanner: document.getElementById('sheet-planner'),
       btnQuickDemoRoute: document.getElementById('btn-quick-demo-route'),
 
       sheetPreview: document.getElementById('sheet-preview'),
+      btnEditPlan: document.getElementById('btn-edit-plan'),
       previewDuration: document.getElementById('preview-duration'),
       previewDistance: document.getElementById('preview-distance'),
       previewModeBadge: document.getElementById('preview-mode-badge'),
@@ -241,15 +243,24 @@ class CyclePilotApp {
     if (info.detail) {
       this.dom.syncDetailCount.textContent = info.detail;
     }
-    if (info.done) {
+    if (info.fastDone) {
+      // Cached < 7 days: flash 100% and dismiss within 0.4s
+      setTimeout(() => {
+        this.dom.syncModal.classList.add('fade-out');
+        setTimeout(() => {
+          this.dom.syncModal.classList.add('hidden');
+          this.dom.syncModal.classList.remove('fade-out');
+        }, 250);
+      }, 150);
+    } else if (info.done) {
       setTimeout(() => {
         this.dom.syncModal.classList.add('fade-out');
         setTimeout(() => {
           this.dom.syncModal.classList.add('hidden');
           this.dom.syncModal.classList.remove('fade-out');
           this.state.syncDismissedToBg = false;
-        }, 360);
-      }, 500);
+        }, 350);
+      }, 450);
       this.showToast('✅ 全港單車徑離線圖資已更新完成');
     } else if (info.visible === false) {
       this.dom.syncModal.classList.add('hidden');
@@ -259,11 +270,10 @@ class CyclePilotApp {
   _handleDataStatusUpdate(stats) {
     const totalTracks = stats.officialTrackCount + stats.sharedCount;
     if (stats.loading) {
-      this.dom.dataStatusBadge.textContent = `同步全港單車徑中…（已載入 ${totalTracks} 條）`;
+      this.dom.dataStatusBadge.textContent = `同步全港中…（${totalTracks} 條）`;
     } else {
       this.dom.dataStatusBadge.textContent = `全港 ${totalTracks} 條單車徑 · ${stats.parkingCount} 泊位`;
     }
-    this.dom.idleLayerStats.textContent = `全港已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個泊位`;
 
     // Update Settings modal sync metadata
     this.dom.settingsDataCounts.textContent = `單車徑：${totalTracks} 條 · 單車泊位：${stats.parkingCount} 個 · 推車提示：${stats.hazardCount} 個`;
@@ -278,16 +288,25 @@ class CyclePilotApp {
   }
 
   _bindEvents() {
-    // Collapse / Expand top planning card
-    this.dom.btnCollapsePlan.addEventListener('click', () => {
-      const collapsed = this.dom.planningPanel.classList.toggle('collapsed');
-      this.dom.btnCollapsePlan.textContent = collapsed ? '▼' : '▲';
+    // Toggle quick legend popover from Top Mini Capsule
+    this.dom.btnStatusLegend.addEventListener('click', () => {
+      this.dom.legendPopover.classList.toggle('hidden');
+    });
+
+    // Return from Route Preview back to Bottom Sheet Planner to edit waypoints
+    this.dom.btnEditPlan.addEventListener('click', () => {
+      this.dom.sheetPreview.classList.add('hidden');
+      this.dom.sheetPlanner.classList.remove('hidden');
+      this._setSheetState('half');
     });
 
     // Quick Manual Full-HK Sync button in header & Settings modal
     const triggerManualSync = () => {
       this.dom.settingsModal.classList.add('hidden');
       this.state.syncDismissedToBg = false;
+      this.dom.syncModal.classList.remove('hidden', 'fade-out');
+      this.dom.syncProgressFill.style.width = '2%';
+      this.dom.syncProgressPct.textContent = '0%';
       this.mapEngine.syncFullHKCycleData({ force: true });
     };
     this.dom.btnQuickSync.addEventListener('click', triggerManualSync);
@@ -789,8 +808,9 @@ class CyclePilotApp {
     this.dom.centerPinOverlay.classList.remove('hidden');
     this.dom.centerPinBar.classList.remove('hidden');
 
-    // Temporarily hide main overlays for unobstructed map aiming
-    this.dom.planningPanel.classList.add('hidden');
+    // Temporarily hide top mini bar & bottom sheet for unobstructed map aiming
+    this.dom.topMiniBar.classList.add('hidden');
+    this.dom.legendPopover.classList.add('hidden');
     this.dom.bottomSheet.classList.add('hidden');
 
     const center = this.mapEngine.map?.getCenter();
@@ -803,7 +823,7 @@ class CyclePilotApp {
     this.state.pickingIndex = null;
     this.dom.centerPinOverlay.classList.add('hidden');
     this.dom.centerPinBar.classList.add('hidden');
-    this.dom.planningPanel.classList.remove('hidden');
+    this.dom.topMiniBar.classList.remove('hidden');
     this.dom.bottomSheet.classList.remove('hidden');
   }
 
@@ -907,7 +927,7 @@ class CyclePilotApp {
   }
 
   _renderRoutePreview(route) {
-    this.dom.sheetIdle.classList.add('hidden');
+    this.dom.sheetPlanner.classList.add('hidden');
     this.dom.sheetNavigating.classList.add('hidden');
     this.dom.sheetPreview.classList.remove('hidden');
     this.dom.bottomSheet.classList.remove('nav-compact');
@@ -958,10 +978,11 @@ class CyclePilotApp {
     this.state.announcedSteps = new Set();
     this.state.announcedHazards = new Set();
 
-    this.dom.planningPanel.classList.add('hidden');
+    this.dom.topMiniBar.classList.add('hidden');
+    this.dom.legendPopover.classList.add('hidden');
     this.dom.navBanner.classList.remove('hidden');
 
-    this.dom.sheetIdle.classList.add('hidden');
+    this.dom.sheetPlanner.classList.add('hidden');
     this.dom.sheetPreview.classList.add('hidden');
     this.dom.sheetNavigating.classList.remove('hidden');
     this.dom.bottomSheet.classList.add('nav-compact');
@@ -1004,7 +1025,7 @@ class CyclePilotApp {
 
     this.dom.navBanner.classList.add('hidden');
     this.dom.navHazardAlert.classList.add('hidden');
-    this.dom.planningPanel.classList.remove('hidden');
+    this.dom.topMiniBar.classList.remove('hidden');
     this.dom.bottomSheet.classList.remove('nav-compact');
 
     if (this.state.activeRoute) {
@@ -1013,8 +1034,8 @@ class CyclePilotApp {
       this._setSheetState('half');
     } else {
       this.dom.sheetNavigating.classList.add('hidden');
-      this.dom.sheetIdle.classList.remove('hidden');
-      this._setSheetState('collapsed');
+      this.dom.sheetPlanner.classList.remove('hidden');
+      this._setSheetState('half');
     }
 
     this.mapEngine.resetRouteProgress();
