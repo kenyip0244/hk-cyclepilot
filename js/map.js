@@ -8,8 +8,14 @@
 
 import { haversineMeters } from './routing.js';
 
-const CACHE_PREFIX = 'hkcp_geo_cache_v2_';
+const CACHE_PREFIX = 'hkcp_geo_cache_v3_';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+
+const OVERPASS_MIRRORS = [
+  { url: 'https://overpass-api.de/api/interpreter', timeoutMs: 6500 },
+  { url: 'https://overpass.kumi.systems/api/interpreter', timeoutMs: 6500 },
+  { url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', timeoutMs: 15000 }
+];
 
 // Built-in HK Official Bicycle Parking Spaces (Point-only seed; augmented live by Overpass & TD)
 const HK_SEED_PARKING = [
@@ -125,6 +131,7 @@ export class CycleMapEngine {
     this.overpassTimer = null;
     this.loadedGrids = new Set();
     this.isFetchingOverpass = false;
+    this.preferredMirrorIdx = 0;
     this._interactionsBound = false;
   }
 
@@ -463,6 +470,7 @@ export class CycleMapEngine {
     if (remoteTracks) {
       writeCache('td_tracks', remoteTracks);
       remoteTracks.features.forEach((f, i) => this.featureStore.tracks.set(`td_t_${i}`, f));
+      console.log(`[HK CyclePilot] DATA.GOV.HK 運輸署單車徑載入成功：${remoteTracks.features.length} 條線段`);
     }
 
     if (remoteParking) {
@@ -479,6 +487,7 @@ export class CycleMapEngine {
         }));
       writeCache('td_parking', { type: 'FeatureCollection', features: normalized });
       normalized.forEach((f, i) => this.featureStore.parking.set(`td_p_${i}`, f));
+      console.log(`[HK CyclePilot] DATA.GOV.HK 運輸署單車泊位載入成功：${normalized.length} 個`);
     }
 
     this._syncGeoSourcesFromStore();
@@ -486,7 +495,8 @@ export class CycleMapEngine {
 
   /**
    * Source 2: OpenStreetMap Overpass API dynamic bbox query using `out geom;`
-   * Fetches exact coastline-hugging cycleway geometries, bicycle parking, dismount zones & ramps.
+   * - Automatic multi-mirror failover (overpass-api.de -> kumi.systems -> maps.mail.ru)
+   * - Expands viewport bbox by 20% and caches per grid in localStorage
    */
   scheduleOverpassFetch(delayMs = 800) {
     if (this.overpassTimer) clearTimeout(this.overpassTimer);
@@ -502,22 +512,27 @@ export class CycleMapEngine {
 
     const bounds = this.map.getBounds();
     const center = this.map.getCenter();
-    // Clamp query window to max 0.12° lat × 0.14° lng around center so Overpass responds fast
-    const halfLat = Math.min(0.06, Math.max(0.015, (bounds.getNorth() - bounds.getSouth()) / 2));
-    const halfLng = Math.min(0.07, Math.max(0.018, (bounds.getEast() - bounds.getWest()) / 2));
+    // Expand visible viewport by 20%, capped to keep Overpass queries fast & responsive
+    const spanLat = (bounds.getNorth() - bounds.getSouth()) * 1.2;
+    const spanLng = (bounds.getEast() - bounds.getWest()) * 1.2;
+    const halfLat = Math.min(0.065, Math.max(0.018, spanLat / 2));
+    const halfLng = Math.min(0.075, Math.max(0.02, spanLng / 2));
 
     const s = Math.max(22.15, center.lat - halfLat);
     const n = Math.min(22.56, center.lat + halfLat);
     const w = Math.max(113.82, center.lng - halfLng);
     const e = Math.min(114.44, center.lng + halfLng);
 
-    const gridKey = `ov2_${s.toFixed(2)}_${w.toFixed(2)}_${n.toFixed(2)}_${e.toFixed(2)}`;
+    const gridKey = `ov3_${s.toFixed(2)}_${w.toFixed(2)}_${n.toFixed(2)}_${e.toFixed(2)}`;
     if (this.loadedGrids.has(gridKey)) return;
 
     const cached = readCache(gridKey);
     if (cached) {
       this.loadedGrids.add(gridKey);
       this._mergeOverpassParsed(cached);
+      console.log(
+        `[HK CyclePilot] 從本地快取載入 (${gridKey})：專用單車徑 ${cached.tracks?.length || 0} 條、共用徑 ${cached.shared?.length || 0} 條、泊位 ${cached.parking?.length || 0} 個`
+      );
       return;
     }
 
@@ -530,6 +545,7 @@ export class CycleMapEngine {
 (
   way["highway"="cycleway"](${bbox});
   way["bicycle"="designated"](${bbox});
+  way["highway"~"footway|path"]["bicycle"="yes"](${bbox});
   way["cycleway"~"track|lane|shared_lane"](${bbox});
   node["amenity"="bicycle_parking"](${bbox});
   way["amenity"="bicycle_parking"](${bbox});
@@ -544,29 +560,46 @@ export class CycleMapEngine {
 out geom;
 `;
 
-    const endpoints = [
-      'https://overpass-api.de/api/interpreter',
-      'https://overpass.kumi.systems/api/interpreter'
+    // Build ordered failover list starting from last known healthy mirror
+    const orderedMirrors = [
+      ...OVERPASS_MIRRORS.slice(this.preferredMirrorIdx),
+      ...OVERPASS_MIRRORS.slice(0, this.preferredMirrorIdx)
     ];
 
     try {
       let json = null;
-      for (const endpoint of endpoints) {
+      for (const mirror of orderedMirrors) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 16000);
-          const res = await fetch(endpoint, {
+          const timer = setTimeout(() => controller.abort(), mirror.timeoutMs);
+          const res = await fetch(mirror.url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              Accept: 'application/json'
+            },
             body: `data=${encodeURIComponent(query)}`,
             signal: controller.signal
           });
           clearTimeout(timer);
-          if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-          json = await res.json();
-          if (json && Array.isArray(json.elements)) break;
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+          const text = await res.text();
+          // Guard against Overpass mirrors returning HTTP 200 with HTML/XML runtime error
+          if (!text.trim().startsWith('{')) {
+            throw new Error('Non-JSON Overpass response');
+          }
+          const parsedJson = JSON.parse(text);
+          if (!parsedJson || !Array.isArray(parsedJson.elements)) {
+            throw new Error('Missing elements array');
+          }
+
+          json = parsedJson;
+          this.preferredMirrorIdx = OVERPASS_MIRRORS.findIndex((m) => m.url === mirror.url);
+          console.log(`[HK CyclePilot] Overpass 成功 (${mirror.url})：回傳 ${json.elements.length} 個 OSM 物件`);
+          break;
         } catch (epErr) {
-          console.warn('[Overpass] Endpoint failed, trying next:', endpoint, epErr.message);
+          console.warn(`[HK CyclePilot] Overpass 鏡像失敗，切換下一個 (${mirror.url}):`, epErr.message);
         }
       }
 
@@ -575,6 +608,9 @@ out geom;
         this.loadedGrids.add(gridKey);
         writeCache(gridKey, parsed);
         this._mergeOverpassParsed(parsed);
+        console.log(
+          `[HK CyclePilot] 解析完成：專用單車徑 ${parsed.tracks.length} 條、共用徑 ${parsed.shared.length} 條、單車泊位 ${parsed.parking.length} 個、推車/斜道 ${parsed.hazards.length} 個`
+        );
       }
     } finally {
       this.isFetchingOverpass = false;
@@ -611,18 +647,19 @@ out geom;
       const tags = el.tags || {};
       const osmId = `${el.type}_${el.id}`;
 
-      // 1. Cycleway LineStrings using exact `el.geometry` nodes
+      // 1. Cycleway LineStrings directly from `el.geometry` ({lat, lon} -> [lon, lat])
       if (el.type === 'way' && Array.isArray(el.geometry) && el.geometry.length >= 2) {
         const coords = el.geometry
           .filter((pt) => pt && Number.isFinite(pt.lon) && Number.isFinite(pt.lat))
           .map((pt) => [pt.lon, pt.lat]);
 
         if (coords.length >= 2) {
-          const isDedicatedTrack = tags.highway === 'cycleway' || tags.cycleway === 'track';
-          const isSharedOrDesignated =
-            tags.bicycle === 'designated' || tags.cycleway === 'lane' || tags.cycleway === 'shared_lane';
+          const isDedicatedCycleway =
+            tags.highway === 'cycleway' || tags.bicycle === 'designated' || tags.cycleway === 'track';
+          const isSharedCycleway =
+            tags.bicycle === 'yes' || tags.cycleway === 'lane' || tags.cycleway === 'shared_lane';
 
-          if (isDedicatedTrack) {
+          if (isDedicatedCycleway) {
             tracks.push({
               id: osmId,
               feature: {
@@ -634,7 +671,7 @@ out geom;
                 geometry: { type: 'LineString', coordinates: coords }
               }
             });
-          } else if (isSharedOrDesignated) {
+          } else if (isSharedCycleway) {
             shared.push({
               id: osmId,
               feature: {
