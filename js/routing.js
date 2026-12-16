@@ -1,8 +1,11 @@
 /**
- * HK CyclePilot — Hong Kong Multi-Waypoint Cycling Routing, Search & Elevation Engine
- * - Nominatim HK Autocomplete (countrycodes=hk, zh-HK priority) + Local HK Cycling Landmarks
- * - OSRM Cycling Multi-Waypoint API (routing.openstreetmap.de/routed-bike)
- * - 3 Route Modes: cycle_track, delivery_fast, flat_route (with Open-Meteo elevation)
+ * HK CyclePilot — Strict HK Cycleway Routing, Search & Spatial Geometry Engine
+ * - Nominatim HK Autocomplete (countrycodes=hk) + Local HK Cycling Landmarks
+ * - Turf.js Snap-to-Cycleway (150m radius via turf.nearestPointOnLine)
+ * - Dual-Engine Routing:
+ *     1. Client-Side Cycleway A* Graph Router (25m crossing/gap auto-stitch on IndexedDB cycleways)
+ *     2. Valhalla Public Bicycle API (use_roads=0.05 for cycle_track, 0.45 for delivery_fast, use_hills=0 for flat)
+ * - Real Segment-by-Segment Cycleway Coverage (turf.pointToLineDistance <= 12m) + Road Warning Segments
  */
 
 export const HK_PRESET_PLACES = [
@@ -30,6 +33,10 @@ export const HK_PRESET_PLACES = [
 
 const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v1';
 let lastNominatimTime = 0;
+
+// Cached spatial index & A* graph built from loaded cycleways
+let cachedGraphFeatureCount = -1;
+let cachedCyclewayGraph = null;
 
 export function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -67,9 +74,9 @@ export function formatShortKm(meters) {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
-/**
- * Search Hong Kong places using built-in cycling landmarks + Nominatim API (countrycodes=hk).
- */
+/* ============================================================================
+   1. NOMINATIM HONG KONG PLACE SEARCH & REVERSE GEOCODING
+   ============================================================================ */
 export async function searchHKPlaces(query) {
   const q = (query || '').trim();
   if (!q) return [];
@@ -79,7 +86,6 @@ export async function searchHKPlaces(query) {
     (p) => p.name.toLowerCase().includes(qLower) || p.sub.toLowerCase().includes(qLower)
   ).slice(0, 4);
 
-  // Check localStorage cache
   let cache = {};
   try {
     cache = JSON.parse(localStorage.getItem(SEARCH_CACHE_KEY) || '{}');
@@ -91,7 +97,6 @@ export async function searchHKPlaces(query) {
     return mergeUniquePlaces(localMatches, cache[qLower].items);
   }
 
-  // Throttle Nominatim requests (min 650ms gap)
   const wait = Math.max(0, 650 - (Date.now() - lastNominatimTime));
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastNominatimTime = Date.now();
@@ -135,7 +140,7 @@ export async function searchHKPlaces(query) {
       if (keys.length > 40) delete cache[keys[0]];
       localStorage.setItem(SEARCH_CACHE_KEY, JSON.stringify(cache));
     } catch (_) {
-      // Quota ignore
+      // Ignore quota
     }
 
     return mergeUniquePlaces(localMatches, remoteItems);
@@ -156,11 +161,7 @@ function mergeUniquePlaces(localList, remoteList) {
   return merged.slice(0, 7);
 }
 
-/**
- * Reverse geocode a map-picked coordinate into a readable HK place name.
- */
 export async function reverseGeocodeHK(lat, lng) {
-  // Check if very close to a known preset
   for (const p of HK_PRESET_PLACES) {
     if (haversineMeters(lat, lng, p.lat, p.lng) < 90) {
       return p.name;
@@ -190,14 +191,609 @@ export async function reverseGeocodeHK(lat, lng) {
   }
 }
 
+/* ============================================================================
+   2. TURF.JS SPATIAL HELPERS: SNAP TO CYCLEWAY (150m) & REAL 12m COVERAGE
+   ============================================================================ */
+function extractLineFeaturesWithBBox(geoJSON) {
+  const result = [];
+  if (!geoJSON || !Array.isArray(geoJSON.features)) return result;
+
+  for (const f of geoJSON.features) {
+    const g = f.geometry;
+    if (!g) continue;
+    const lines =
+      g.type === 'LineString'
+        ? [g.coordinates]
+        : g.type === 'MultiLineString'
+        ? g.coordinates
+        : [];
+    for (const coords of lines) {
+      if (!Array.isArray(coords) || coords.length < 2) continue;
+      let minLng = Infinity,
+        maxLng = -Infinity,
+        minLat = Infinity,
+        maxLat = -Infinity;
+      for (const c of coords) {
+        if (c[0] < minLng) minLng = c[0];
+        if (c[0] > maxLng) maxLng = c[0];
+        if (c[1] < minLat) minLat = c[1];
+        if (c[1] > maxLat) maxLat = c[1];
+      }
+      result.push({
+        coords,
+        name: f.properties?.name || '單車徑',
+        bbox: [minLng, minLat, maxLng, maxLat],
+        turfLine: typeof turf !== 'undefined' ? turf.lineString(coords) : null
+      });
+    }
+  }
+  return result;
+}
+
 /**
- * Estimate elevation gain (meters) along route coordinates using Open-Meteo Elevation API,
- * with a coastal/topographic fallback if offline.
+ * Snap a waypoint (Start / Mid / End) onto the nearest cycleway within `maxRadiusMeters` (150m)
+ * using Turf.js `turf.nearestPointOnLine`.
  */
+function snapPointToCycleway(point, indexedTracks, maxRadiusMeters = 150) {
+  if (!indexedTracks || indexedTracks.length === 0 || typeof turf === 'undefined') {
+    return { snapped: false, lat: point.lat, lng: point.lng, snapDistMeters: Infinity };
+  }
+
+  const degBuf = maxRadiusMeters / 100000 + 0.0005;
+  const pt = turf.point([point.lng, point.lat]);
+  let bestDist = maxRadiusMeters;
+  let bestCoord = null;
+
+  for (const tr of indexedTracks) {
+    const [minLng, minLat, maxLng, maxLat] = tr.bbox;
+    if (
+      point.lng < minLng - degBuf ||
+      point.lng > maxLng + degBuf ||
+      point.lat < minLat - degBuf ||
+      point.lat > maxLat + degBuf
+    ) {
+      continue;
+    }
+    const nearest = turf.nearestPointOnLine(tr.turfLine, pt, { units: 'meters' });
+    const d = nearest.properties?.dist;
+    if (Number.isFinite(d) && d <= bestDist) {
+      bestDist = d;
+      bestCoord = nearest.geometry.coordinates;
+    }
+  }
+
+  if (bestCoord) {
+    return {
+      snapped: true,
+      lat: bestCoord[1],
+      lng: bestCoord[0],
+      snapDistMeters: Math.round(bestDist)
+    };
+  }
+  return { snapped: false, lat: point.lat, lng: point.lng, snapDistMeters: Infinity };
+}
+
+/**
+ * Compute TRUE cycleway coverage (%) by checking every route segment midpoint against
+ * IndexedDB official/OSM cycleways using `turf.pointToLineDistance <= 12m`.
+ * Also returns GeoJSON of non-cycleway (road connector) segments for orange dashed warning overlay.
+ */
+function computeRealCyclewayCoverage(routeCoords, officialTracksGeoJSON, sharedTracksGeoJSON) {
+  if (!routeCoords || routeCoords.length < 2) {
+    return { coveragePct: 0, cycleDistMeters: 0, totalDistMeters: 0, roadWarningGeoJSON: emptyFC() };
+  }
+
+  const dedicatedLines = extractLineFeaturesWithBBox(officialTracksGeoJSON);
+  const sharedLines = extractLineFeaturesWithBBox(sharedTracksGeoJSON);
+  const allTrackLines = [...dedicatedLines, ...sharedLines];
+
+  if (allTrackLines.length === 0 || typeof turf === 'undefined') {
+    return { coveragePct: 0, cycleDistMeters: 0, totalDistMeters: 0, roadWarningGeoJSON: emptyFC() };
+  }
+
+  const THRESHOLD_METERS = 12;
+  const degBuf = 0.00035; // ~35m fast bbox pre-filter
+  let totalDist = 0;
+  let cycleDist = 0;
+
+  const roadRuns = [];
+  let currentRoadRun = null;
+
+  for (let i = 1; i < routeCoords.length; i++) {
+    const a = routeCoords[i - 1];
+    const b = routeCoords[i];
+    const segLen = haversineMeters(a[1], a[0], b[1], b[0]);
+    if (segLen < 0.2) continue;
+    totalDist += segLen;
+
+    const midLng = (a[0] + b[0]) / 2;
+    const midLat = (a[1] + b[1]) / 2;
+    const midPt = turf.point([midLng, midLat]);
+
+    let onCycleway = false;
+    for (const tr of allTrackLines) {
+      const [minLng, minLat, maxLng, maxLat] = tr.bbox;
+      if (
+        midLng < minLng - degBuf ||
+        midLng > maxLng + degBuf ||
+        midLat < minLat - degBuf ||
+        midLat > maxLat + degBuf
+      ) {
+        continue;
+      }
+      const distM = turf.pointToLineDistance(midPt, tr.turfLine, { units: 'meters' });
+      if (distM <= THRESHOLD_METERS) {
+        onCycleway = true;
+        break;
+      }
+    }
+
+    if (onCycleway) {
+      cycleDist += segLen;
+      if (currentRoadRun) {
+        roadRuns.push(currentRoadRun);
+        currentRoadRun = null;
+      }
+    } else {
+      if (!currentRoadRun) {
+        currentRoadRun = [a, b];
+      } else {
+        currentRoadRun.push(b);
+      }
+    }
+  }
+  if (currentRoadRun) roadRuns.push(currentRoadRun);
+
+  const coveragePct = totalDist > 0 ? Math.min(100, Math.max(0, Math.round((cycleDist / totalDist) * 100))) : 0;
+  const roadWarningGeoJSON = {
+    type: 'FeatureCollection',
+    features: roadRuns
+      .filter((coords) => coords.length >= 2)
+      .map((coords) => ({
+        type: 'Feature',
+        properties: { warning: '一般馬路接駁段，請注意車輛' },
+        geometry: { type: 'LineString', coordinates: coords }
+      }))
+  };
+
+  return {
+    coveragePct,
+    cycleDistMeters: Math.round(cycleDist),
+    totalDistMeters: Math.round(totalDist),
+    roadWarningGeoJSON
+  };
+}
+
+function emptyFC() {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+/* ============================================================================
+   3. CLIENT-SIDE CYCLEWAY A* GRAPH ROUTER (25m CROSSING / GAP STITCHING)
+   ============================================================================ */
+function buildCyclewayGraph(indexedTracks) {
+  if (cachedCyclewayGraph && cachedGraphFeatureCount === indexedTracks.length) {
+    return cachedCyclewayGraph;
+  }
+
+  const nodes = []; // { id, lng, lat, edges: [{ to, weight, name }] }
+  const nodeKeyMap = new Map();
+  const cellIndex = new Map(); // spatial grid ~35m cells for 25m crossing stitching
+  const CELL_SIZE = 0.00032;
+
+  const getCellKey = (lng, lat) => `${Math.floor(lng / CELL_SIZE)}_${Math.floor(lat / CELL_SIZE)}`;
+
+  const getOrCreateNode = (lng, lat) => {
+    // Merge vertices within ~1m
+    const key = `${Math.round(lng * 100000)}_${Math.round(lat * 100000)}`;
+    if (nodeKeyMap.has(key)) return nodeKeyMap.get(key);
+    const id = nodes.length;
+    const node = { id, lng, lat, edges: [] };
+    nodes.push(node);
+    nodeKeyMap.set(key, id);
+
+    const ck = getCellKey(lng, lat);
+    if (!cellIndex.has(ck)) cellIndex.set(ck, []);
+    cellIndex.get(ck).push(id);
+    return id;
+  };
+
+  const addEdge = (u, v, weight, name) => {
+    if (u === v) return;
+    nodes[u].edges.push({ to: v, weight, name });
+    nodes[v].edges.push({ to: u, weight, name });
+  };
+
+  const endpoints = [];
+  for (const tr of indexedTracks) {
+    let prevId = null;
+    for (let i = 0; i < tr.coords.length; i++) {
+      const [lng, lat] = tr.coords[i];
+      const id = getOrCreateNode(lng, lat);
+      if (i === 0 || i === tr.coords.length - 1) endpoints.push(id);
+      if (prevId !== null && prevId !== id) {
+        const d = haversineMeters(nodes[prevId].lat, nodes[prevId].lng, lat, lng);
+        addEdge(prevId, id, d, tr.name);
+      }
+      prevId = id;
+    }
+  }
+
+  // Auto-stitch track breaks / zebra crossings within 25m between endpoints & nearby nodes
+  const STITCH_METERS = 25;
+  const stitchedPairs = new Set();
+  for (const epId of endpoints) {
+    const ep = nodes[epId];
+    const cx = Math.floor(ep.lng / CELL_SIZE);
+    const cy = Math.floor(ep.lat / CELL_SIZE);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const bucket = cellIndex.get(`${cx + dx}_${cy + dy}`);
+        if (!bucket) continue;
+        for (const otherId of bucket) {
+          if (otherId === epId) continue;
+          const pairKey = epId < otherId ? `${epId}_${otherId}` : `${otherId}_${epId}`;
+          if (stitchedPairs.has(pairKey)) continue;
+          const d = haversineMeters(ep.lat, ep.lng, nodes[otherId].lat, nodes[otherId].lng);
+          if (d <= STITCH_METERS) {
+            stitchedPairs.add(pairKey);
+            // Slight penalty for crossing breaks so continuous tracks are preferred
+            addEdge(epId, otherId, d * 1.15 + 3, '單車徑過路處');
+          }
+        }
+      }
+    }
+  }
+
+  cachedCyclewayGraph = { nodes, cellIndex, CELL_SIZE };
+  cachedGraphFeatureCount = indexedTracks.length;
+  return cachedCyclewayGraph;
+}
+
+function findNearestGraphNode(graph, lat, lng, maxDistMeters = 120) {
+  const { nodes, cellIndex, CELL_SIZE } = graph;
+  const cx = Math.floor(lng / CELL_SIZE);
+  const cy = Math.floor(lat / CELL_SIZE);
+  const radiusCells = Math.ceil(maxDistMeters / 30);
+
+  let bestId = -1;
+  let bestDist = maxDistMeters;
+  for (let dx = -radiusCells; dx <= radiusCells; dx++) {
+    for (let dy = -radiusCells; dy <= radiusCells; dy++) {
+      const bucket = cellIndex.get(`${cx + dx}_${cy + dy}`);
+      if (!bucket) continue;
+      for (const id of bucket) {
+        const d = haversineMeters(lat, lng, nodes[id].lat, nodes[id].lng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = id;
+        }
+      }
+    }
+  }
+  return bestId;
+}
+
+/**
+ * Run A* search on the local HK Cycleway Graph between two coordinates.
+ * Returns { coords, distanceMeters, names } or null if disconnected.
+ */
+function findLocalCyclewayPath(graph, startPt, endPt) {
+  if (!graph || graph.nodes.length === 0) return null;
+
+  const startId = findNearestGraphNode(graph, startPt.lat, startPt.lng, 110);
+  const endId = findNearestGraphNode(graph, endPt.lat, endPt.lng, 110);
+  if (startId < 0 || endId < 0 || startId === endId) return null;
+
+  const { nodes } = graph;
+  const endNode = nodes[endId];
+
+  // Binary min-heap for fast A*
+  const heap = [];
+  const push = (item) => {
+    heap.push(item);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p].f <= heap[i].f) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]];
+      i = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        let l = (i << 1) + 1;
+        let r = l + 1;
+        let s = i;
+        if (l < heap.length && heap[l].f < heap[s].f) s = l;
+        if (r < heap.length && heap[r].f < heap[s].f) s = r;
+        if (s === i) break;
+        [heap[i], heap[s]] = [heap[s], heap[i]];
+        i = s;
+      }
+    }
+    return top;
+  };
+
+  const gScore = new Float64Array(nodes.length).fill(Infinity);
+  const cameFrom = new Int32Array(nodes.length).fill(-1);
+  const closed = new Uint8Array(nodes.length);
+
+  gScore[startId] = 0;
+  push({ id: startId, f: haversineMeters(nodes[startId].lat, nodes[startId].lng, endNode.lat, endNode.lng) });
+
+  let iterations = 0;
+  const MAX_ITER = 25000;
+
+  while (heap.length > 0 && iterations++ < MAX_ITER) {
+    const cur = pop();
+    if (cur.id === endId) {
+      // Reconstruct path
+      const coords = [];
+      let curr = endId;
+      while (curr !== -1) {
+        coords.push([nodes[curr].lng, nodes[curr].lat]);
+        curr = cameFrom[curr];
+      }
+      coords.reverse();
+      let dist = 0;
+      for (let i = 1; i < coords.length; i++) {
+        dist += haversineMeters(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0]);
+      }
+      return { coords, distanceMeters: dist };
+    }
+
+    if (closed[cur.id]) continue;
+    closed[cur.id] = 1;
+
+    for (const edge of nodes[cur.id].edges) {
+      if (closed[edge.to]) continue;
+      const tentativeG = gScore[cur.id] + edge.weight;
+      if (tentativeG < gScore[edge.to]) {
+        cameFrom[edge.to] = cur.id;
+        gScore[edge.to] = tentativeG;
+        const h = haversineMeters(nodes[edge.to].lat, nodes[edge.to].lng, endNode.lat, endNode.lng);
+        push({ id: edge.to, f: tentativeG + h });
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Generate clean Cantonese turn-by-turn steps from a local cycleway polyline.
+ */
+function buildStepsFromCyclewayCoords(coords, legIdx, totalLegs, waypointNames) {
+  const steps = [];
+  if (!coords || coords.length < 2) return steps;
+
+  const departVisual = getManeuverVisual('depart', 'straight');
+  steps.push({
+    legIndex: legIdx,
+    instruction: legIdx === 0 ? '出發，沿香港專用單車徑前行' : `離開中途點 ${legIdx}，沿單車徑前行`,
+    roadName: '專用單車徑',
+    distanceMeters: 0,
+    type: 'depart',
+    modifier: 'straight',
+    location: { lng: coords[0][0], lat: coords[0][1] },
+    emoji: departVisual.emoji,
+    svg: departVisual.svg
+  });
+
+  let accumDist = 0;
+  let lastTurnIdx = 0;
+
+  for (let i = 1; i < coords.length - 1; i++) {
+    const prev = coords[i - 1];
+    const cur = coords[i];
+    const next = coords[i + 1];
+    accumDist += haversineMeters(prev[1], prev[0], cur[1], cur[0]);
+
+    if (accumDist < 35) continue;
+
+    const b1 = computeBearing(prev[1], prev[0], cur[1], cur[0]);
+    const b2 = computeBearing(cur[1], cur[0], next[1], next[0]);
+    let delta = ((b2 - b1 + 540) % 360) - 180; // -180 to +180
+
+    if (Math.abs(delta) >= 48) {
+      steps[steps.length - 1].distanceMeters = Math.round(accumDist);
+      const modifier = delta < -95 ? 'sharp left' : delta < 0 ? 'left' : delta > 95 ? 'sharp right' : 'right';
+      const action = delta < 0 ? '左轉沿單車徑前行' : '右轉沿單車徑前行';
+      const vis = getManeuverVisual('turn', modifier);
+      steps.push({
+        legIndex: legIdx,
+        instruction: action,
+        roadName: '專用單車徑',
+        distanceMeters: 0,
+        type: 'turn',
+        modifier,
+        location: { lng: cur[0], lat: cur[1] },
+        emoji: vis.emoji,
+        svg: vis.svg
+      });
+      accumDist = 0;
+      lastTurnIdx = i;
+    }
+  }
+
+  // Final segment distance into arrival
+  const lastSeg = haversineMeters(
+    coords[coords.length - 2][1],
+    coords[coords.length - 2][0],
+    coords[coords.length - 1][1],
+    coords[coords.length - 1][0]
+  );
+  steps[steps.length - 1].distanceMeters = Math.round(accumDist + lastSeg);
+
+  const targetName =
+    waypointNames[legIdx + 1] || (legIdx === totalLegs - 1 ? '終點' : `中途點 ${legIdx + 1}`);
+  const arriveVisual = getManeuverVisual('arrive', 'straight');
+  steps.push({
+    legIndex: legIdx,
+    instruction: legIdx < totalLegs - 1 ? `到達中途點 ${legIdx + 1}：${targetName}` : `到達終點：${targetName}`,
+    roadName: targetName,
+    distanceMeters: 0,
+    type: 'arrive',
+    modifier: 'straight',
+    location: { lng: coords[coords.length - 1][0], lat: coords[coords.length - 1][1] },
+    emoji: arriveVisual.emoji,
+    svg: arriveVisual.svg
+  });
+
+  return steps;
+}
+
+/* ============================================================================
+   4. VALHALLA BICYCLE ROUTING ENGINE (use_roads=0.05 strict / 0.45 delivery)
+   ============================================================================ */
+function decodePolyline6(str) {
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  const coordinates = [];
+  const factor = 1e6;
+
+  while (index < str.length) {
+    let shift = 0;
+    let result = 0;
+    let byte;
+    do {
+      byte = str.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    const deltaLat = result & 1 ? ~(result >> 1) : result >> 1;
+    lat += deltaLat;
+
+    shift = 0;
+    result = 0;
+    do {
+      byte = str.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    const deltaLng = result & 1 ? ~(result >> 1) : result >> 1;
+    lng += deltaLng;
+
+    coordinates.push([lng / factor, lat / factor]);
+  }
+  return coordinates;
+}
+
+function mapValhallaManeuver(valhallaType) {
+  // Valhalla maneuver type codes: https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/
+  switch (valhallaType) {
+    case 1:
+    case 2:
+    case 3:
+      return { type: 'depart', modifier: 'straight', action: '出發' };
+    case 4:
+    case 5:
+    case 6:
+      return { type: 'arrive', modifier: 'straight', action: '到達' };
+    case 9:
+      return { type: 'turn', modifier: 'slight right', action: '靠右行駛' };
+    case 10:
+      return { type: 'turn', modifier: 'right', action: '右轉' };
+    case 11:
+      return { type: 'turn', modifier: 'sharp right', action: '急右轉' };
+    case 12:
+    case 13:
+      return { type: 'turn', modifier: 'uturn', action: '掉頭' };
+    case 14:
+      return { type: 'turn', modifier: 'sharp left', action: '急左轉' };
+    case 15:
+      return { type: 'turn', modifier: 'left', action: '左轉' };
+    case 16:
+      return { type: 'turn', modifier: 'slight left', action: '靠左行駛' };
+    case 26:
+    case 27:
+      return { type: 'roundabout', modifier: 'straight', action: '駛入迴旋處' };
+    default:
+      return { type: 'continue', modifier: 'straight', action: '繼續直行' };
+  }
+}
+
+async function fetchValhallaLeg(fromPt, toPt, mode, legIdx, totalLegs, waypointNames) {
+  const bicycleOpts =
+    mode === 'delivery_fast'
+      ? { bicycle_type: 'Hybrid', use_roads: 0.45, use_tracks: 0.85, use_hills: 0.5, avoid_bad_surfaces: 0.3 }
+      : mode === 'flat_route'
+      ? { bicycle_type: 'City', use_roads: 0.1, use_tracks: 1.0, use_hills: 0.0, avoid_bad_surfaces: 0.6 }
+      : { bicycle_type: 'City', use_roads: 0.05, use_tracks: 1.0, use_hills: 0.25, avoid_bad_surfaces: 0.5 };
+
+  const body = {
+    locations: [
+      { lat: fromPt.lat, lon: fromPt.lng, type: 'break' },
+      { lat: toPt.lat, lon: toPt.lng, type: 'break' }
+    ],
+    costing: 'bicycle',
+    costing_options: { bicycle: bicycleOpts },
+    directions_options: { units: 'kilometers', language: 'zh-TW' }
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9500);
+  const res = await fetch('https://valhalla1.openstreetmap.de/route', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: controller.signal
+  });
+  clearTimeout(timer);
+  if (!res.ok) throw new Error(`Valhalla HTTP ${res.status}`);
+  const data = await res.json();
+  const leg = data?.trip?.legs?.[0];
+  if (!leg || !leg.shape) throw new Error('Valhalla empty leg');
+
+  const coords = decodePolyline6(leg.shape);
+  const distanceMeters = Math.round((leg.summary?.length || 0) * 1000);
+  const steps = (leg.maneuvers || []).map((m) => {
+    const mapped = mapValhallaManeuver(m.type);
+    const street = Array.isArray(m.street_names) && m.street_names.length > 0 ? m.street_names[0] : '';
+    const vis = getManeuverVisual(mapped.type, mapped.modifier);
+    const ptIdx = Math.min(coords.length - 1, Math.max(0, m.begin_shape_index || 0));
+    const loc = coords[ptIdx] || [fromPt.lng, fromPt.lat];
+
+    let instruction = '';
+    if (mapped.type === 'arrive') {
+      const targetName =
+        waypointNames[legIdx + 1] || (legIdx === totalLegs - 1 ? '終點' : `中途點 ${legIdx + 1}`);
+      instruction = legIdx < totalLegs - 1 ? `到達中途點 ${legIdx + 1}：${targetName}` : `到達終點：${targetName}`;
+    } else if (mapped.type === 'depart') {
+      instruction = street ? `出發，沿「${street}」前行` : '出發，沿單車徑前行';
+    } else {
+      instruction = street ? `${mapped.action}入「${street}」` : `${mapped.action}沿單車徑`;
+    }
+
+    return {
+      legIndex: legIdx,
+      instruction,
+      roadName: street || '單車徑',
+      distanceMeters: Math.round((m.length || 0) * 1000),
+      type: mapped.type,
+      modifier: mapped.modifier,
+      location: { lng: loc[0], lat: loc[1] },
+      emoji: vis.emoji,
+      svg: vis.svg
+    };
+  });
+
+  return { coords, distanceMeters, steps, engine: 'valhalla' };
+}
+
+/* ============================================================================
+   5. ELEVATION & VISUAL HELPERS
+   ============================================================================ */
 async function estimateElevationGain(coords) {
   if (!coords || coords.length < 2) return 0;
 
-  // Sample up to 35 points evenly along the route
   const maxSamples = 35;
   const step = Math.max(1, Math.floor((coords.length - 1) / (maxSamples - 1)));
   const sampled = [];
@@ -223,129 +819,19 @@ async function estimateElevationGain(coords) {
       let gain = 0;
       for (let i = 1; i < data.elevation.length; i++) {
         const diff = data.elevation[i] - data.elevation[i - 1];
-        if (diff > 1.2) gain += diff; // Filter GPS/DEM noise
+        if (diff > 1.2) gain += diff;
       }
       return Math.round(gain);
     }
   } catch (_) {
-    // Fallback heuristic for HK waterfront vs inland cycling
+    // Fallback
   }
 
   let fallbackDist = 0;
   for (let i = 1; i < sampled.length; i++) {
     fallbackDist += haversineMeters(sampled[i - 1][1], sampled[i - 1][0], sampled[i][1], sampled[i][0]);
   }
-  return Math.max(4, Math.round((fallbackDist / 1000) * 3.5));
-}
-
-/**
- * Estimate how much of the route lies on official HK cycle tracks or dedicated bikeways.
- */
-function calculateCycleCoverage(osrmRoute, officialTracksGeoJSON, sharedTracksGeoJSON = null) {
-  const coords = osrmRoute.geometry?.coordinates || [];
-  if (coords.length === 0) return 65;
-
-  // 1. Check OSRM steps metadata (names/modes mentioning cycle track, promenade, path)
-  let stepTotalDist = 0;
-  let stepCycleDist = 0;
-  for (const leg of osrmRoute.legs || []) {
-    for (const step of leg.steps || []) {
-      const d = step.distance || 0;
-      stepTotalDist += d;
-      const name = (step.name || '').toLowerCase();
-      const isBikeWay =
-        /單車徑|海濱|長廊|cycle|bike|promenade|park|waterfront|吐露港|創新路|科學園|城門河/.test(name) ||
-        step.mode === 'cycling';
-      if (isBikeWay) stepCycleDist += d;
-    }
-  }
-
-  // 2. Spatial proximity check against real Overpass/TD cycle track segments
-  let trackPoints = [];
-  const collections = [officialTracksGeoJSON, sharedTracksGeoJSON].filter(
-    (fc) => fc && Array.isArray(fc.features)
-  );
-  for (const fc of collections) {
-    for (const f of fc.features) {
-      const g = f.geometry;
-      if (!g) continue;
-      if (g.type === 'LineString') {
-        for (let i = 0; i < g.coordinates.length; i += 2) {
-          trackPoints.push(g.coordinates[i]);
-        }
-      } else if (g.type === 'MultiLineString') {
-        for (const line of g.coordinates) {
-          for (let i = 0; i < line.length; i += 2) {
-            trackPoints.push(line[i]);
-          }
-        }
-      }
-    }
-  }
-
-  let spatialRatio = null;
-  if (trackPoints.length > 0) {
-    const sampleStep = Math.max(1, Math.floor(coords.length / 45));
-    let checked = 0;
-    let matched = 0;
-    for (let i = 0; i < coords.length; i += sampleStep) {
-      checked++;
-      const [lng, lat] = coords[i];
-      // Fast bounding box pre-filter (~85m)
-      const near = trackPoints.some(
-        (tp) => Math.abs(tp[0] - lng) < 0.0009 && Math.abs(tp[1] - lat) < 0.0008
-      );
-      if (near) matched++;
-    }
-    if (checked > 0) spatialRatio = matched / checked;
-  }
-
-  const nameRatio = stepTotalDist > 0 ? stepCycleDist / stepTotalDist : 0.5;
-  const blended = spatialRatio !== null ? Math.max(spatialRatio, nameRatio * 0.85) : nameRatio;
-  return Math.min(99, Math.max(18, Math.round(blended * 100)));
-}
-
-/**
- * Translate OSRM maneuver into Cantonese / HK Traditional Chinese text & icon key.
- */
-export function buildCantoneseInstruction(step, legIndex, totalLegs, waypointNames) {
-  const m = step.maneuver || {};
-  const type = m.type || 'continue';
-  const mod = m.modifier || 'straight';
-  const rawName = (step.name || '').trim();
-  const roadText = rawName ? `入「${rawName}」` : '沿單車徑';
-
-  if (type === 'depart') {
-    return rawName ? `出發，沿「${rawName}」前行` : '出發，沿單車徑前行';
-  }
-  if (type === 'arrive') {
-    const targetName = waypointNames[legIndex + 1] || (legIndex === totalLegs - 1 ? '終點' : `中途點 ${legIndex + 1}`);
-    if (legIndex < totalLegs - 1) {
-      return `到達中途點 ${legIndex + 1}：${targetName}`;
-    }
-    return `到達終點：${targetName}`;
-  }
-  if (type === 'roundabout' || type === 'rotary') {
-    const exit = m.exit ? `第 ${m.exit} 個出口` : '前方出口';
-    return `進入迴旋處，於${exit}駛出${rawName ? `「${rawName}」` : ''}`;
-  }
-
-  const modMap = {
-    left: '左轉',
-    'sharp left': '急左轉',
-    'slight left': '靠左行駛',
-    right: '右轉',
-    'sharp right': '急右轉',
-    'slight right': '靠右行駛',
-    uturn: '掉頭',
-    straight: '繼續直行'
-  };
-  const action = modMap[mod] || '繼續前行';
-
-  if (mod === 'straight') {
-    return rawName ? `沿「${rawName}」繼續直行` : '沿單車徑繼續直行';
-  }
-  return `${action}${roadText}`;
+  return Math.max(3, Math.round((fallbackDist / 1000) * 3));
 }
 
 export function getManeuverVisual(type, modifier) {
@@ -391,11 +877,9 @@ export function getManeuverVisual(type, modifier) {
   };
 }
 
-/**
- * Calculate a multi-waypoint cycling route via OSRM Cycling API.
- * @param {Array<{name: string, lat: number, lng: number}>} waypoints
- * @param {{ mode: 'cycle_track'|'delivery_fast'|'flat_route', cruiseSpeedKmh: number, officialTracksGeoJSON?: object }} options
- */
+/* ============================================================================
+   6. MAIN MULTI-WAYPOINT ROUTE ORCHESTRATOR
+   ============================================================================ */
 export async function calculateMultiWaypointRoute(waypoints, options = {}) {
   const {
     mode = 'cycle_track',
@@ -404,103 +888,107 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     sharedTracksGeoJSON = null
   } = options;
 
-  const validPoints = waypoints.filter(
-    (w) => Number.isFinite(w.lat) && Number.isFinite(w.lng)
-  );
+  const validPoints = waypoints.filter((w) => Number.isFinite(w.lat) && Number.isFinite(w.lng));
   if (validPoints.length < 2) {
     throw new Error('請至少設定「起點」及「終點」');
   }
 
-  const coordStr = validPoints.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
-  const query = `overview=full&geometries=geojson&steps=true&alternatives=${validPoints.length === 2 ? 'true' : 'false'}`;
-
-  const endpoints = [
-    `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordStr}?${query}`,
-    `https://router.project-osrm.org/route/v1/bike/${coordStr}?${query}`
-  ];
-
-  let osrmData = null;
-  let lastError = null;
-
-  for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 9000);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      if (json.code === 'Ok' && Array.isArray(json.routes) && json.routes.length > 0) {
-        osrmData = json;
-        break;
-      }
-    } catch (err) {
-      lastError = err;
-      console.warn('[Routing] Endpoint failed, trying next:', url, err.message);
-    }
-  }
-
-  if (!osrmData) {
-    throw new Error(`無法連線至單車路由伺服器（${lastError?.message || '請檢查網絡'}）`);
-  }
-
-  // Score candidate routes based on selected mode
-  const candidates = await Promise.all(
-    osrmData.routes.map(async (route) => {
-      const coverage = calculateCycleCoverage(route, officialTracksGeoJSON, sharedTracksGeoJSON);
-      const elevationGainM = await estimateElevationGain(route.geometry.coordinates);
-      return { route, coverage, elevationGainM };
-    })
-  );
-
-  let chosen = candidates[0];
-  if (candidates.length > 1) {
-    if (mode === 'cycle_track') {
-      chosen = candidates.reduce((best, cur) => (cur.coverage > best.coverage ? cur : best), candidates[0]);
-    } else if (mode === 'delivery_fast') {
-      chosen = candidates.reduce((best, cur) => (cur.route.distance < best.route.distance ? cur : best), candidates[0]);
-    } else if (mode === 'flat_route') {
-      chosen = candidates.reduce(
-        (best, cur) => (cur.elevationGainM < best.elevationGainM ? cur : best),
-        candidates[0]
-      );
-    }
-  }
-
-  const route = chosen.route;
+  const indexedDedicated = extractLineFeaturesWithBBox(officialTracksGeoJSON);
   const waypointNames = validPoints.map((p) => p.name);
-  const totalLegs = route.legs.length;
+  const totalLegs = validPoints.length - 1;
 
-  // Flatten Turn-by-Turn steps with leg metadata
-  const steps = [];
+  // Step 1: In cycle_track mode, snap waypoints within 150m to nearest green cycleway
+  const anchors = validPoints.map((pt) => {
+    if (mode === 'cycle_track' && indexedDedicated.length > 0) {
+      const snap = snapPointToCycleway(pt, indexedDedicated, 150);
+      if (snap.snapped) {
+        console.log(`[HK CyclePilot] 站點「${pt.name}」已吸附至最近單車徑（距離 ${snap.snapDistMeters}m）`);
+        return { ...pt, lat: snap.lat, lng: snap.lng, origLat: pt.lat, origLng: pt.lng, snapped: true };
+      }
+    }
+    return { ...pt, origLat: pt.lat, origLng: pt.lng, snapped: false };
+  });
+
+  // Build local A* cycleway graph once if in cycle_track mode
+  const localGraph =
+    mode === 'cycle_track' && indexedDedicated.length > 0 ? buildCyclewayGraph(indexedDedicated) : null;
+
+  const combinedCoords = [];
+  const allSteps = [];
   const legSummaries = [];
+  let totalDistanceMeters = 0;
 
-  route.legs.forEach((leg, legIdx) => {
+  for (let legIdx = 0; legIdx < totalLegs; legIdx++) {
+    const fromAnchor = anchors[legIdx];
+    const toAnchor = anchors[legIdx + 1];
+    let legResult = null;
+
+    // Engine A: Try Local Cycleway A* Graph first in strict `cycle_track` mode
+    if (mode === 'cycle_track' && localGraph) {
+      const directDist = haversineMeters(fromAnchor.lat, fromAnchor.lng, toAnchor.lat, toAnchor.lng);
+      const localPath = findLocalCyclewayPath(localGraph, fromAnchor, toAnchor);
+      if (localPath && localPath.coords.length >= 2 && localPath.distanceMeters <= Math.max(600, directDist * 1.9)) {
+        console.log(
+          `[HK CyclePilot] 第 ${legIdx + 1} 段採用本地單車徑 A* 貼線路由（${Math.round(localPath.distanceMeters)}m）`
+        );
+        const legSteps = buildStepsFromCyclewayCoords(localPath.coords, legIdx, totalLegs, waypointNames);
+        legResult = {
+          coords: localPath.coords,
+          distanceMeters: Math.round(localPath.distanceMeters),
+          steps: legSteps,
+          engine: 'local_cycleway_astar'
+        };
+      }
+    }
+
+    // Engine B: Valhalla Bicycle API (use_roads=0.05 strict / 0.45 delivery / use_hills=0 flat)
+    if (!legResult) {
+      try {
+        legResult = await fetchValhallaLeg(fromAnchor, toAnchor, mode, legIdx, totalLegs, waypointNames);
+        console.log(
+          `[HK CyclePilot] 第 ${legIdx + 1} 段採用 Valhalla Bicycle (${mode}) 路由（${legResult.distanceMeters}m）`
+        );
+      } catch (valErr) {
+        console.warn('[Routing] Valhalla failed, trying OSRM emergency fallback:', valErr.message);
+        legResult = await fetchOsrmEmergencyLeg(fromAnchor, toAnchor, legIdx, totalLegs, waypointNames);
+      }
+    }
+
+    // Stitch Last-Mile connector from original Start/End gate if snapped > 10m away
+    const legCoords = legResult.coords.slice();
+    if (legIdx === 0 && fromAnchor.snapped) {
+      const dStart = haversineMeters(fromAnchor.origLat, fromAnchor.origLng, legCoords[0][1], legCoords[0][0]);
+      if (dStart > 10) legCoords.unshift([fromAnchor.origLng, fromAnchor.origLat]);
+    }
+    if (legIdx === totalLegs - 1 && toAnchor.snapped) {
+      const lastC = legCoords[legCoords.length - 1];
+      const dEnd = haversineMeters(toAnchor.origLat, toAnchor.origLng, lastC[1], lastC[0]);
+      if (dEnd > 10) legCoords.push([toAnchor.origLng, toAnchor.origLat]);
+    }
+
+    if (combinedCoords.length > 0) {
+      combinedCoords.push(...legCoords.slice(1));
+    } else {
+      combinedCoords.push(...legCoords);
+    }
+
+    totalDistanceMeters += legResult.distanceMeters;
     legSummaries.push({
       fromLabel: legIdx === 0 ? '起' : String(legIdx),
       toLabel: legIdx === totalLegs - 1 ? '終' : String(legIdx + 1),
-      distanceMeters: leg.distance
+      distanceMeters: legResult.distanceMeters
     });
+    allSteps.push(...legResult.steps);
+  }
 
-    (leg.steps || []).forEach((s) => {
-      const instruction = buildCantoneseInstruction(s, legIdx, totalLegs, waypointNames);
-      const loc = s.maneuver?.location || [validPoints[0].lng, validPoints[0].lat];
-      const visual = getManeuverVisual(s.maneuver?.type, s.maneuver?.modifier);
-      steps.push({
-        legIndex: legIdx,
-        instruction,
-        roadName: s.name || '單車徑',
-        distanceMeters: s.distance || 0,
-        type: s.maneuver?.type || 'continue',
-        modifier: s.maneuver?.modifier || 'straight',
-        location: { lng: loc[0], lat: loc[1] },
-        emoji: visual.emoji,
-        svg: visual.svg
-      });
-    });
-  });
+  // Step 3: Real Turf.js <= 12m spatial cycleway coverage + Road Warning segments
+  const realCoverage = computeRealCyclewayCoverage(
+    combinedCoords,
+    officialTracksGeoJSON,
+    sharedTracksGeoJSON
+  );
+  const elevationGainM = await estimateElevationGain(combinedCoords);
 
-  // Compute cycling ETA based on cruise speed & mode
   const effectiveSpeed =
     mode === 'delivery_fast'
       ? Math.min(30, cruiseSpeedKmh * 1.12)
@@ -508,20 +996,36 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       ? Math.max(10, cruiseSpeedKmh * 0.96)
       : cruiseSpeedKmh;
 
-  const totalDistanceMeters = route.distance || 0;
   const estimatedMinutes = Math.max(1, Math.round((totalDistanceMeters / 1000 / effectiveSpeed) * 60));
+
+  console.log(
+    `[HK CyclePilot] 真實空間覆蓋率計算：${realCoverage.coveragePct}%（單車徑 ${realCoverage.cycleDistMeters}m / 總長 ${realCoverage.totalDistMeters}m，一般馬路接駁段 ${realCoverage.roadWarningGeoJSON.features.length} 處）`
+  );
 
   return {
     mode,
-    geometry: route.geometry,
-    coordinates: route.geometry.coordinates,
+    geometry: { type: 'LineString', coordinates: combinedCoords },
+    coordinates: combinedCoords,
+    roadWarningGeoJSON: realCoverage.roadWarningGeoJSON,
     totalDistanceMeters,
     estimatedMinutes,
     effectiveSpeedKmh: Math.round(effectiveSpeed),
-    cycleCoveragePct: chosen.coverage,
-    elevationGainM: chosen.elevationGainM,
+    cycleCoveragePct: realCoverage.coveragePct,
+    elevationGainM,
     legSummaries,
-    steps,
+    steps: allSteps,
     waypoints: validPoints
   };
+}
+
+async function fetchOsrmEmergencyLeg(fromPt, toPt, legIdx, totalLegs, waypointNames) {
+  const url = `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${fromPt.lng.toFixed(6)},${fromPt.lat.toFixed(6)};${toPt.lng.toFixed(6)},${toPt.lat.toFixed(6)}?overview=full&geometries=geojson&steps=true`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+  const data = await res.json();
+  const route = data?.routes?.[0];
+  if (!route) throw new Error('OSRM empty route');
+  const coords = route.geometry.coordinates;
+  const steps = buildStepsFromCyclewayCoords(coords, legIdx, totalLegs, waypointNames);
+  return { coords, distanceMeters: Math.round(route.distance || 0), steps, engine: 'osrm_fallback' };
 }

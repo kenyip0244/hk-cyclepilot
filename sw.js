@@ -3,7 +3,7 @@
  * Caches static app shell + MapLibre assets + map tiles / cycle data for offline resilience.
  */
 
-const CACHE_VERSION = 'hk-cyclepilot-v1.5.0';
+const CACHE_VERSION = 'hk-cyclepilot-v1.6.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -20,7 +20,8 @@ const STATIC_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css',
-  'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js'
+  'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js',
+  'https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js'
 ];
 
 self.addEventListener('install', (event) => {

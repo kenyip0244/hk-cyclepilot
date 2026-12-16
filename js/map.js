@@ -204,6 +204,7 @@ export class CycleMapEngine {
     this.fullRouteCoords = [];
     this.traveledRouteGeoJSON = { type: 'FeatureCollection', features: [] };
     this.remainingRouteGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.roadWarningGeoJSON = { type: 'FeatureCollection', features: [] };
 
     this.waypointMarkers = [];
     this.gpsMarker = null;
@@ -391,6 +392,7 @@ export class CycleMapEngine {
     addOrUpdateSource('poi-points', this.osmPoiGeoJSON);
     addOrUpdateSource('route-traveled', this.traveledRouteGeoJSON);
     addOrUpdateSource('route-remaining', this.remainingRouteGeoJSON);
+    addOrUpdateSource('route-road-warning', this.roadWarningGeoJSON);
 
     // Z-ORDER 1: Official / Dedicated HK Cycle Track (Emerald Green #10B981, width 4px)
     if (!this.map.getLayer('official-tracks-casing')) {
@@ -467,6 +469,21 @@ export class CycleMapEngine {
           'line-color': this.theme === 'dark' ? '#0EA5E9' : '#3B82F6',
           'line-width': 6.5,
           'line-opacity': 1
+        }
+      });
+    }
+    // Non-cycleway regular road connector warning (Orange dashed overlay on blue route)
+    if (!this.map.getLayer('route-road-warning-line')) {
+      this.map.addLayer({
+        id: 'route-road-warning-line',
+        type: 'line',
+        source: 'route-road-warning',
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
+        paint: {
+          'line-color': '#F97316',
+          'line-width': 6.5,
+          'line-dasharray': [1.6, 1.6],
+          'line-opacity': 0.96
         }
       });
     }
@@ -1106,9 +1123,11 @@ out geom;
           features: [{ type: 'Feature', properties: {}, geometry: routeData.geometry }]
         }
       : { type: 'FeatureCollection', features: [] };
+    this.roadWarningGeoJSON = routeData?.roadWarningGeoJSON || { type: 'FeatureCollection', features: [] };
 
     this.map.getSource('route-traveled')?.setData(this.traveledRouteGeoJSON);
     this.map.getSource('route-remaining')?.setData(this.remainingRouteGeoJSON);
+    this.map.getSource('route-road-warning')?.setData(this.roadWarningGeoJSON);
 
     // Clear old waypoint markers
     this.waypointMarkers.forEach((m) => m.remove());
