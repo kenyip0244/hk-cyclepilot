@@ -112,9 +112,11 @@ class CyclePilotApp {
 
       // Full-Screen Search Overlay
       searchOverlay: document.getElementById('search-overlay'),
+      searchOverlayForm: document.getElementById('search-overlay-form'),
       btnSearchBack: document.getElementById('btn-search-back'),
       searchOverlayInput: document.getElementById('search-overlay-input'),
       btnSearchClear: document.getElementById('btn-search-clear'),
+      btnSearchSubmit: document.getElementById('btn-search-submit'),
       btnSearchMyGps: document.getElementById('btn-search-my-gps'),
       btnSearchPickMap: document.getElementById('btn-search-pick-map'),
       searchResultsArea: document.getElementById('search-results-area'),
@@ -381,7 +383,7 @@ class CyclePilotApp {
       this.showToast(this.state.showSupplyPOIs ? '已顯示沿途補給（公廁／飲水機／便利店）' : '已隱藏補給設施');
     });
 
-    // Full-Screen Search Overlay Controls
+    // Full-Screen Search Overlay Controls (Explicit Tap-to-Search / Enter Trigger)
     this.dom.btnSearchBack.addEventListener('click', () => this._closeSearchOverlay());
     this.dom.btnSearchClear.addEventListener('click', () => {
       this.dom.searchOverlayInput.value = '';
@@ -390,18 +392,19 @@ class CyclePilotApp {
       this._renderSearchDefaultLists();
     });
 
+    // Only toggle clear button on typing; DO NOT fire API requests on every keystroke
     this.dom.searchOverlayInput.addEventListener('input', (e) => {
       const val = e.target.value;
       this.dom.btnSearchClear.classList.toggle('hidden', val.length === 0);
-      clearTimeout(this.searchDebounceTimer);
       if (!val.trim()) {
         this._renderSearchDefaultLists();
-        return;
       }
-      this.searchDebounceTimer = setTimeout(async () => {
-        const results = await searchHKPlaces(val);
-        this._renderSearchQueryResults(results, val);
-      }, 300);
+    });
+
+    // Explicit search on "🔍 搜尋" button click or mobile keyboard Enter/Search key
+    this.dom.searchOverlayForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      this._executeManualSearch();
     });
 
     this.dom.btnSearchMyGps.addEventListener('click', () => {
@@ -621,15 +624,32 @@ class CyclePilotApp {
     this.dom.btnSearchClear.classList.toggle('hidden', this.dom.searchOverlayInput.value.length === 0);
 
     this.dom.searchOverlay.classList.remove('hidden');
-    if (this.dom.searchOverlayInput.value.trim()) {
-      searchHKPlaces(this.dom.searchOverlayInput.value).then((res) =>
-        this._renderSearchQueryResults(res, this.dom.searchOverlayInput.value)
-      );
-    } else {
-      this._renderSearchDefaultLists();
-    }
+    // Always show default hotspots + recent searches until user taps "🔍 搜尋" or presses Search
+    this._renderSearchDefaultLists();
 
     setTimeout(() => this.dom.searchOverlayInput.focus(), 60);
+  }
+
+  async _executeManualSearch() {
+    const query = this.dom.searchOverlayInput.value.trim();
+    if (!query) {
+      this._renderSearchDefaultLists();
+      this.showToast('請輸入香港地點、屋苑或單車徑名稱');
+      return;
+    }
+
+    this.dom.searchOverlayInput.blur();
+    this.dom.btnSearchSubmit.disabled = true;
+    this.dom.btnSearchSubmit.textContent = '搜尋中…';
+    this.dom.searchResultsArea.innerHTML = `<div class="search-loading-state">🔍 正在搜尋香港「${this._escapeHtml(query)}」…</div>`;
+
+    try {
+      const results = await searchHKPlaces(query);
+      this._renderSearchQueryResults(results, query);
+    } finally {
+      this.dom.btnSearchSubmit.disabled = false;
+      this.dom.btnSearchSubmit.textContent = '🔍 搜尋';
+    }
   }
 
   _closeSearchOverlay() {
@@ -667,7 +687,14 @@ class CyclePilotApp {
     const area = this.dom.searchResultsArea;
     area.innerHTML = '';
 
-    // 1. Recent Searches
+    // 1. Popular HK Cycling Hotspots
+    const hotHeader = document.createElement('div');
+    hotHeader.className = 'search-section-header';
+    hotHeader.innerHTML = '<span>⭐ 常用單車熱點</span>';
+    area.appendChild(hotHeader);
+    area.appendChild(this._buildPlaceListElement(HK_PRESET_PLACES, false));
+
+    // 2. Recent Searches
     const recents = this._getRecentSearches();
     if (recents.length > 0) {
       const secHeader = document.createElement('div');
@@ -683,13 +710,6 @@ class CyclePilotApp {
       area.appendChild(secHeader);
       area.appendChild(this._buildPlaceListElement(recents, true));
     }
-
-    // 2. Popular HK Cycling Hotspots
-    const hotHeader = document.createElement('div');
-    hotHeader.className = 'search-section-header';
-    hotHeader.innerHTML = '<span>⭐ 常用香港單車熱點與屋苑</span>';
-    area.appendChild(hotHeader);
-    area.appendChild(this._buildPlaceListElement(HK_PRESET_PLACES, false));
   }
 
   _renderSearchQueryResults(results, query) {

@@ -2023,3 +2023,45 @@ input {
   color: var(--text-muted);
   line-height: 1.4;
 }
+
+/* Explicit Tap-to-Search Form & Button */
+.search-overlay-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.search-submit-btn {
+  height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.search-submit-btn:active {
+  transform: scale(0.96);
+}
+
+.search-submit-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.search-loading-state {
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--emerald-600);
+  font-size: 14.5px;
+  font-weight: 700;
+}

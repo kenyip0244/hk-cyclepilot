@@ -16,7 +16,7 @@
 
   <!-- MapLibre GL JS 4.7.1 -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="./css/style.css?v=4" />
+  <link rel="stylesheet" href="./css/style.css?v=5" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -270,17 +270,20 @@
     <section id="search-overlay" class="search-overlay hidden" role="dialog" aria-modal="true" aria-label="全屏搜尋香港地點">
       <div class="search-overlay-header">
         <button id="btn-search-back" class="search-back-btn" type="button" aria-label="返回地圖">←</button>
-        <div class="search-input-box">
-          <input
-            id="search-overlay-input"
-            type="search"
-            class="search-overlay-input"
-            placeholder="搜尋香港地點、屋苑、單車徑…"
-            autocomplete="off"
-            enterkeyhint="search"
-          />
-          <button id="btn-search-clear" class="search-clear-btn hidden" type="button" aria-label="清除輸入">×</button>
-        </div>
+        <form id="search-overlay-form" class="search-overlay-form" action="#">
+          <div class="search-input-box">
+            <input
+              id="search-overlay-input"
+              type="search"
+              class="search-overlay-input"
+              placeholder="搜尋香港地點、屋苑、單車徑…"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <button id="btn-search-clear" class="search-clear-btn hidden" type="button" aria-label="清除輸入">×</button>
+          </div>
+          <button id="btn-search-submit" class="search-submit-btn" type="submit">🔍 搜尋</button>
+        </form>
       </div>
 
       <!-- Fixed Quick Actions (My GPS + Pick on Map) -->
@@ -387,6 +390,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
   <!-- App Modules (ES6) -->
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=5"></script>
 </body>
 </html>
