@@ -8,137 +8,29 @@
 
 import { haversineMeters } from './routing.js';
 
-const CACHE_PREFIX = 'hkcp_geo_cache_v1_';
+const CACHE_PREFIX = 'hkcp_geo_cache_v2_';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
-// ============================================================================
-// BUILT-IN HK MAJOR CYCLE TRACK BACKBONE GEOJSON (Fallback + Instant First Paint)
-// ============================================================================
-const HK_BACKBONE_TRACKS = {
-  type: 'FeatureCollection',
-  features: [
-    {
-      type: 'Feature',
-      properties: { name: '吐露港單車徑（大學站 — 科學園 — 白石角 — 大埔海濱）', district: '沙田 / 大埔', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.2102, 22.4134], [114.2116, 22.4158], [114.2128, 22.4189],
-          [114.2134, 22.4222], [114.2129, 22.4256], [114.2115, 22.4281],
-          [114.2089, 22.4301], [114.2054, 22.4320], [114.2022, 22.4334],
-          [114.1984, 22.4359], [114.1942, 22.4388], [114.1895, 22.4418],
-          [114.1852, 22.4449], [114.1818, 22.4482], [114.1795, 22.4508]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '科學園創新路及海濱支線', district: '沙田白石角', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.2121, 22.4268], [114.2098, 22.4262], [114.2066, 22.4278],
-          [114.2036, 22.4296], [114.2016, 22.4316], [114.2005, 22.4335]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '城門河單車徑（大圍 — 沙田公園 — 馬料水）', district: '沙田', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.1788, 22.3733], [114.1835, 22.3765], [114.1897, 22.3806],
-          [114.1956, 22.3858], [114.2012, 22.3915], [114.2056, 22.3982],
-          [114.2088, 22.4055], [114.2102, 22.4134]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '馬鞍山海濱單車徑（雙子橋 — 馬鞍山公園）', district: '沙田馬鞍山', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.2056, 22.3982], [114.2125, 22.4048], [114.2188, 22.4112],
-          [114.2242, 22.4184], [114.2298, 22.4256], [114.2345, 22.4298]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '荃灣海濱單車徑（荃灣海濱公園 — 灣景花園）', district: '荃灣', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.1116, 22.3652], [114.1072, 22.3676], [114.1021, 22.3694],
-          [114.0968, 22.3702], [114.0912, 22.3712]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '將軍澳海濱單車徑（將軍澳海濱公園 — 跨灣大橋）', district: '西貢將軍澳', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.2528, 22.3068], [114.2564, 22.3052], [114.2597, 22.3042],
-          [114.2648, 22.3016], [114.2685, 22.2974], [114.2712, 22.2942]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '屯門至元朗單車徑（屯門碼頭 — 兆康 — 元朗）', district: '屯門 / 元朗', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [113.9665, 22.3728], [113.9722, 22.3845], [113.9756, 22.3958],
-          [113.9792, 22.4114], [113.9985, 22.4328], [114.0245, 22.4446]
-        ]
-      }
-    },
-    {
-      type: 'Feature',
-      properties: { name: '西九文化區海濱單車徑', district: '油尖旺', source: 'TD' },
-      geometry: {
-        type: 'LineString',
-        coordinates: [
-          [114.1518, 22.3018], [114.1563, 22.3007], [114.1604, 22.2994]
-        ]
-      }
-    }
-  ]
-};
+// Built-in HK Official Bicycle Parking Spaces (Point-only seed; augmented live by Overpass & TD)
+const HK_SEED_PARKING = [
+  { id: 'seed_p1', name: '科學園 1W 單車泊位', address: '白石角科技大道西 1 號', capacity: '64 個合法泊位', coords: [114.2123, 22.4265] },
+  { id: 'seed_p2', name: '科學園金蛋廣場單車泊位', address: '科技大道東 12 號旁', capacity: '90 個合法泊位', coords: [114.2106, 22.4261] },
+  { id: 'seed_p3', name: '海日灣外單車泊車區', address: '白石角科進路 18 號外', capacity: '42 個合法泊位', coords: [114.2019, 22.4319] },
+  { id: 'seed_p4', name: '白石角海濱長廊單車泊位', address: '白石角海濱長廊中段', capacity: '55 個合法泊位', coords: [114.2028, 22.4332] },
+  { id: 'seed_p5', name: '港鐵大學站 B 出口單車泊位', address: '馬料水澤祥街單車停泊處', capacity: '220 個合法泊位', coords: [114.2105, 22.4137] },
+  { id: 'seed_p6', name: '大埔海濱公園單車泊車處', address: '大埔大發街公園入口', capacity: '140 個合法泊位', coords: [114.1798, 22.4505] },
+  { id: 'seed_p7', name: '沙田公園單車泊位', address: '沙田源禾路 2 號', capacity: '120 個合法泊位', coords: [114.1894, 22.3811] },
+  { id: 'seed_p8', name: '大圍站單車停泊處', address: '大圍村南道單車公園旁', capacity: '310 個合法泊位', coords: [114.1785, 22.3736] },
+  { id: 'seed_p9', name: '馬鞍山海濱長廊泊位', address: '馬鞍山鞍駿街海濱', capacity: '85 個合法泊位', coords: [114.2295, 22.4252] },
+  { id: 'seed_p10', name: '荃灣海濱公園單車泊位', address: '荃灣怡康街 2A 號', capacity: '75 個合法泊位', coords: [114.1112, 22.3655] }
+];
 
-// Built-in HK Official Bicycle Parking Spaces (Fallback + Instant Load)
-const HK_BACKBONE_PARKING = {
-  type: 'FeatureCollection',
-  features: [
-    { type: 'Feature', properties: { name: '科學園 1W 單車泊位', address: '白石角科技大道西 1 號', capacity: '64 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2123, 22.4265] } },
-    { type: 'Feature', properties: { name: '科學園金蛋廣場單車泊位', address: '科技大道東 12 號旁', capacity: '90 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2106, 22.4261] } },
-    { type: 'Feature', properties: { name: '海日灣外單車泊車區', address: '白石角科進路 18 號外', capacity: '42 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2019, 22.4319] } },
-    { type: 'Feature', properties: { name: '白石角海濱長廊單車泊位', address: '白石角海濱長廊中段', capacity: '55 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2028, 22.4332] } },
-    { type: 'Feature', properties: { name: '港鐵大學站 B 出口單車泊位', address: '馬料水澤祥街單車停泊處', capacity: '220 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2105, 22.4137] } },
-    { type: 'Feature', properties: { name: '大埔海濱公園單車泊車處', address: '大埔大發街公園入口', capacity: '140 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.1798, 22.4505] } },
-    { type: 'Feature', properties: { name: '沙田公園單車泊位', address: '沙田源禾路 2 號', capacity: '120 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.1894, 22.3811] } },
-    { type: 'Feature', properties: { name: '大圍站單車停泊處', address: '大圍村南道單車公園旁', capacity: '310 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.1785, 22.3736] } },
-    { type: 'Feature', properties: { name: '馬鞍山海濱長廊泊位', address: '馬鞍山鞍駿街海濱', capacity: '85 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2295, 22.4252] } },
-    { type: 'Feature', properties: { name: '荃灣海濱公園單車泊位', address: '荃灣怡康街 2A 號', capacity: '75 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.1112, 22.3655] } },
-    { type: 'Feature', properties: { name: '將軍澳海濱公園泊位', address: '將軍澳唐俊街海濱', capacity: '110 個合法泊位' }, geometry: { type: 'Point', coordinates: [114.2595, 22.3046] } },
-    { type: 'Feature', properties: { name: '屯門碼頭單車泊車區', address: '屯門湖翠路海濱', capacity: '95 個合法泊位' }, geometry: { type: 'Point', coordinates: [113.9669, 22.3730] } }
-  ]
-};
-
-// Built-in HK Dismount / Ramp sample notices (augmented dynamically by Overpass API)
-const HK_BACKBONE_HAZARDS = {
-  type: 'FeatureCollection',
-  features: [
-    { type: 'Feature', properties: { kind: 'dismount', title: '必須落車推車', detail: '大學站隧道出入口推車位，請落車推車通過。' }, geometry: { type: 'Point', coordinates: [114.2108, 22.4145] } },
-    { type: 'Feature', properties: { kind: 'ramp', title: '設有單車斜道', detail: '科學園行人天橋單車推車斜道，注意減速。' }, geometry: { type: 'Point', coordinates: [114.2094, 22.4272] } },
-    { type: 'Feature', properties: { kind: 'dismount', title: '必須落車推車', detail: '白石角海濱行人過路處，請落車推車。' }, geometry: { type: 'Point', coordinates: [114.2024, 22.4329] } }
-  ]
-};
+// Built-in HK Dismount / Ramp point notices (augmented live by Overpass API)
+const HK_SEED_HAZARDS = [
+  { id: 'seed_h1', kind: 'dismount', title: '必須落車推車', detail: '大學站隧道出入口推車位，請落車推車通過。', coords: [114.2108, 22.4145] },
+  { id: 'seed_h2', kind: 'ramp', title: '設有單車斜道', detail: '科學園行人天橋單車推車斜道，注意減速。', coords: [114.2094, 22.4272] },
+  { id: 'seed_h3', kind: 'dismount', title: '必須落車推車', detail: '白石角海濱行人過路處，請落車推車。', coords: [114.2024, 22.4329] }
+];
 
 function readCache(key) {
   try {
@@ -193,10 +85,35 @@ export class CycleMapEngine {
     this.showParking = true;
     this.showSupplyPOIs = false;
 
-    this.officialTracksGeoJSON = HK_BACKBONE_TRACKS;
-    this.parkingGeoJSON = HK_BACKBONE_PARKING;
+    this.featureStore = {
+      tracks: new Map(),
+      shared: new Map(),
+      parking: new Map(),
+      hazards: new Map(),
+      steps: new Map(),
+      pois: new Map()
+    };
+
+    // Seed verified point-only parking & hazard locations (zero fake polylines)
+    for (const p of HK_SEED_PARKING) {
+      this.featureStore.parking.set(p.id, {
+        type: 'Feature',
+        properties: { name: p.name, address: p.address, capacity: p.capacity },
+        geometry: { type: 'Point', coordinates: p.coords }
+      });
+    }
+    for (const h of HK_SEED_HAZARDS) {
+      this.featureStore.hazards.set(h.id, {
+        type: 'Feature',
+        properties: { kind: h.kind, title: h.title, detail: h.detail },
+        geometry: { type: 'Point', coordinates: h.coords }
+      });
+    }
+
+    this.officialTracksGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.parkingGeoJSON = { type: 'FeatureCollection', features: Array.from(this.featureStore.parking.values()) };
     this.osmSharedGeoJSON = { type: 'FeatureCollection', features: [] };
-    this.osmHazardsGeoJSON = HK_BACKBONE_HAZARDS;
+    this.osmHazardsGeoJSON = { type: 'FeatureCollection', features: Array.from(this.featureStore.hazards.values()) };
     this.osmStepsGeoJSON = { type: 'FeatureCollection', features: [] };
     this.osmPoiGeoJSON = { type: 'FeatureCollection', features: [] };
     this.activeRouteGeoJSON = { type: 'FeatureCollection', features: [] };
@@ -206,7 +123,8 @@ export class CycleMapEngine {
     this.activePopup = null;
 
     this.overpassTimer = null;
-    this.lastOverpassGrid = '';
+    this.loadedGrids = new Set();
+    this.isFetchingOverpass = false;
     this._interactionsBound = false;
   }
 
@@ -236,11 +154,11 @@ export class CycleMapEngine {
 
     this.map.on('load', () => {
       this.loadOfficialHKData();
-      this.scheduleOverpassFetch(400);
+      this.scheduleOverpassFetch(200);
     });
 
     this.map.on('moveend', () => {
-      this.scheduleOverpassFetch(850);
+      this.scheduleOverpassFetch(800);
     });
 
     this.map.on('click', (e) => {
@@ -498,63 +416,57 @@ export class CycleMapEngine {
 
   /**
    * Source 1: Fetch HK Government DATA.GOV.HK / CSDI Transport Department Cycle Track & Parking data.
-   * Uses localStorage cache and seamlessly merges with built-in HK backbone GeoJSON if CORS/offline occurs.
+   * Only real official geometry is merged (no synthetic straight-line fallback).
    */
   async loadOfficialHKData() {
     const cachedTracks = readCache('td_tracks');
     const cachedParking = readCache('td_parking');
 
-    if (cachedTracks && cachedParking) {
-      this.officialTracksGeoJSON = cachedTracks;
-      this.parkingGeoJSON = cachedParking;
-      this.map.getSource('official-tracks')?.setData(this.officialTracksGeoJSON);
-      this.map.getSource('parking-points')?.setData(this.parkingGeoJSON);
-      this._notifyStatus();
+    if (cachedTracks && Array.isArray(cachedTracks.features)) {
+      cachedTracks.features.forEach((f, i) => this.featureStore.tracks.set(`td_t_${i}`, f));
+    }
+    if (cachedParking && Array.isArray(cachedParking.features)) {
+      cachedParking.features.forEach((f, i) => this.featureStore.parking.set(`td_p_${i}`, f));
+    }
+    if (cachedTracks || cachedParking) {
+      this._syncGeoSourcesFromStore();
       return;
     }
 
-    // Official CSDI / DATA.GOV.HK Transport Department WFS GeoJSON endpoints
     const tdTrackUrl =
       'https://portal.csdi.gov.hk/server/services/common/td_rcd_1638948195538_86614/MapServer/WFSServer?service=WFS&version=2.0.0&request=GetFeature&typeNames=Cycle_Track_Network&outputFormat=GEOJSON&count=600';
     const tdParkingUrl =
       'https://portal.csdi.gov.hk/server/services/common/td_rcd_1638948195538_86614/MapServer/WFSServer?service=WFS&version=2.0.0&request=GetFeature&typeNames=Bicycle_Parking_Spaces&outputFormat=GEOJSON&count=400';
 
-    const fetchWithFallback = async (url) => {
-      const tryUrls = [url, `https://corsproxy.io/?${encodeURIComponent(url)}`];
-      for (const target of tryUrls) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 5500);
-          const res = await fetch(target, { signal: controller.signal });
-          clearTimeout(timer);
-          if (!res.ok) continue;
-          const json = await res.json();
-          if (json && json.type === 'FeatureCollection' && Array.isArray(json.features) && json.features.length > 0) {
-            return json;
-          }
-        } catch (_) {
-          // Try next endpoint / fallback
+    const fetchOfficial = async (url) => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timer);
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (json && json.type === 'FeatureCollection' && Array.isArray(json.features) && json.features.length > 0) {
+          return json;
         }
+      } catch (_) {
+        // CSDI WFS unavailable/CORS — real geometry will be fetched via Overpass API
       }
       return null;
     };
 
     const [remoteTracks, remoteParking] = await Promise.all([
-      fetchWithFallback(tdTrackUrl),
-      fetchWithFallback(tdParkingUrl)
+      fetchOfficial(tdTrackUrl),
+      fetchOfficial(tdParkingUrl)
     ]);
 
     if (remoteTracks) {
-      this.officialTracksGeoJSON = {
-        type: 'FeatureCollection',
-        features: [...HK_BACKBONE_TRACKS.features, ...remoteTracks.features]
-      };
-      writeCache('td_tracks', this.officialTracksGeoJSON);
-      this.map.getSource('official-tracks')?.setData(this.officialTracksGeoJSON);
+      writeCache('td_tracks', remoteTracks);
+      remoteTracks.features.forEach((f, i) => this.featureStore.tracks.set(`td_t_${i}`, f));
     }
 
     if (remoteParking) {
-      const normalizedParking = remoteParking.features
+      const normalized = remoteParking.features
         .filter((f) => f.geometry && f.geometry.type === 'Point')
         .map((f) => ({
           type: 'Feature',
@@ -565,19 +477,16 @@ export class CycleMapEngine {
             capacity: f.properties?.CAPACITY ? `${f.properties.CAPACITY} 個合法泊位` : '合法單車泊位'
           }
         }));
-      this.parkingGeoJSON = {
-        type: 'FeatureCollection',
-        features: [...HK_BACKBONE_PARKING.features, ...normalizedParking]
-      };
-      writeCache('td_parking', this.parkingGeoJSON);
-      this.map.getSource('parking-points')?.setData(this.parkingGeoJSON);
+      writeCache('td_parking', { type: 'FeatureCollection', features: normalized });
+      normalized.forEach((f, i) => this.featureStore.parking.set(`td_p_${i}`, f));
     }
 
-    this._notifyStatus();
+    this._syncGeoSourcesFromStore();
   }
 
   /**
-   * Source 2: OpenStreetMap Overpass API dynamic bbox fetch with debounce & grid cache.
+   * Source 2: OpenStreetMap Overpass API dynamic bbox query using `out geom;`
+   * Fetches exact coastline-hugging cycleway geometries, bicycle parking, dismount zones & ramps.
    */
   scheduleOverpassFetch(delayMs = 800) {
     if (this.overpassTimer) clearTimeout(this.overpassTimer);
@@ -585,130 +494,228 @@ export class CycleMapEngine {
   }
 
   async fetchOverpassForViewport() {
-    if (!this.map || this.map.getZoom() < 13) return;
-
-    const bounds = this.map.getBounds();
-    const s = Math.max(22.15, bounds.getSouth());
-    const w = Math.max(113.82, bounds.getWest());
-    const n = Math.min(22.56, bounds.getNorth());
-    const e = Math.min(114.44, bounds.getEast());
-
-    // Keep bbox modest to respect Overpass limits
-    if (n - s > 0.08 || e - w > 0.1) return;
-
-    const gridKey = `ov_${s.toFixed(2)}_${w.toFixed(2)}_${n.toFixed(2)}_${e.toFixed(2)}`;
-    if (gridKey === this.lastOverpassGrid) return;
-    this.lastOverpassGrid = gridKey;
-
-    const cached = readCache(gridKey);
-    if (cached) {
-      this._applyOverpassParsed(cached);
+    if (!this.map) return;
+    if (this.map.getZoom() < 11.5) {
+      this._notifyStatus();
       return;
     }
 
+    const bounds = this.map.getBounds();
+    const center = this.map.getCenter();
+    // Clamp query window to max 0.12° lat × 0.14° lng around center so Overpass responds fast
+    const halfLat = Math.min(0.06, Math.max(0.015, (bounds.getNorth() - bounds.getSouth()) / 2));
+    const halfLng = Math.min(0.07, Math.max(0.018, (bounds.getEast() - bounds.getWest()) / 2));
+
+    const s = Math.max(22.15, center.lat - halfLat);
+    const n = Math.min(22.56, center.lat + halfLat);
+    const w = Math.max(113.82, center.lng - halfLng);
+    const e = Math.min(114.44, center.lng + halfLng);
+
+    const gridKey = `ov2_${s.toFixed(2)}_${w.toFixed(2)}_${n.toFixed(2)}_${e.toFixed(2)}`;
+    if (this.loadedGrids.has(gridKey)) return;
+
+    const cached = readCache(gridKey);
+    if (cached) {
+      this.loadedGrids.add(gridKey);
+      this._mergeOverpassParsed(cached);
+      return;
+    }
+
+    this.isFetchingOverpass = true;
+    this._notifyStatus();
+
     const bbox = `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
     const query = `
-      [out:json][timeout:12];
-      (
-        way["bicycle"="designated"](${bbox});
-        way["cycleway"="shared_lane"](${bbox});
-        way["highway"="cycleway"](${bbox});
-        node["bicycle"="dismount"](${bbox});
-        way["bicycle"="dismount"](${bbox});
-        way["ramp:bicycle"="yes"](${bbox});
-        way["highway"="steps"][!"ramp:bicycle"](${bbox});
-        node["amenity"~"toilets|drinking_water"](${bbox});
-        node["shop"="convenience"](${bbox});
-      );
-      out body center;
-      >;
-      out skel qt;
-    `;
+[out:json][timeout:25];
+(
+  way["highway"="cycleway"](${bbox});
+  way["bicycle"="designated"](${bbox});
+  way["cycleway"~"track|lane|shared_lane"](${bbox});
+  node["amenity"="bicycle_parking"](${bbox});
+  way["amenity"="bicycle_parking"](${bbox});
+  node["bicycle"="dismount"](${bbox});
+  way["bicycle"="dismount"](${bbox});
+  node["ramp:bicycle"="yes"](${bbox});
+  way["ramp:bicycle"="yes"](${bbox});
+  way["highway"="steps"][!"ramp:bicycle"](${bbox});
+  node["amenity"~"toilets|drinking_water"](${bbox});
+  node["shop"="convenience"](${bbox});
+);
+out geom;
+`;
+
+    const endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 11000);
-      const res = await fetch('https://overpass-api.de/api/interpreter', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-      const json = await res.json();
-      const parsed = this._parseOverpassResponse(json);
-      writeCache(gridKey, parsed);
-      this._applyOverpassParsed(parsed);
-    } catch (err) {
-      console.warn('[Overpass] Query skipped/failed:', err.message);
+      let json = null;
+      for (const endpoint of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 16000);
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: `data=${encodeURIComponent(query)}`,
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+          json = await res.json();
+          if (json && Array.isArray(json.elements)) break;
+        } catch (epErr) {
+          console.warn('[Overpass] Endpoint failed, trying next:', endpoint, epErr.message);
+        }
+      }
+
+      if (json && Array.isArray(json.elements)) {
+        const parsed = this._parseOverpassGeomResponse(json);
+        this.loadedGrids.add(gridKey);
+        writeCache(gridKey, parsed);
+        this._mergeOverpassParsed(parsed);
+      }
+    } finally {
+      this.isFetchingOverpass = false;
+      this._notifyStatus();
     }
   }
 
-  _parseOverpassResponse(json) {
-    const elements = json.elements || [];
-    const nodeMap = new Map();
-    for (const el of elements) {
-      if (el.type === 'node') nodeMap.set(el.id, [el.lon, el.lat]);
+  _getElementPoint(el) {
+    if (Number.isFinite(el.lon) && Number.isFinite(el.lat)) {
+      return [el.lon, el.lat];
     }
+    if (el.center && Number.isFinite(el.center.lon) && Number.isFinite(el.center.lat)) {
+      return [el.center.lon, el.center.lat];
+    }
+    if (Array.isArray(el.geometry) && el.geometry.length > 0) {
+      const mid = el.geometry[Math.floor(el.geometry.length / 2)];
+      if (mid && Number.isFinite(mid.lon) && Number.isFinite(mid.lat)) {
+        return [mid.lon, mid.lat];
+      }
+    }
+    return null;
+  }
 
-    const sharedLines = [];
-    const hazards = [...HK_BACKBONE_HAZARDS.features];
+  _parseOverpassGeomResponse(json) {
+    const elements = json.elements || [];
+    const tracks = [];
+    const shared = [];
+    const parking = [];
+    const hazards = [];
     const steps = [];
     const pois = [];
 
     for (const el of elements) {
       const tags = el.tags || {};
+      const osmId = `${el.type}_${el.id}`;
 
-      // Shared / designated cycleways
-      if (
-        el.type === 'way' &&
-        (tags.bicycle === 'designated' || tags.cycleway === 'shared_lane' || tags.highway === 'cycleway')
-      ) {
-        const coords = (el.nodes || []).map((id) => nodeMap.get(id)).filter(Boolean);
+      // 1. Cycleway LineStrings using exact `el.geometry` nodes
+      if (el.type === 'way' && Array.isArray(el.geometry) && el.geometry.length >= 2) {
+        const coords = el.geometry
+          .filter((pt) => pt && Number.isFinite(pt.lon) && Number.isFinite(pt.lat))
+          .map((pt) => [pt.lon, pt.lat]);
+
         if (coords.length >= 2) {
-          sharedLines.push({
-            type: 'Feature',
-            properties: { name: tags['name:zh'] || tags.name || '共用單車通道' },
-            geometry: { type: 'LineString', coordinates: coords }
+          const isDedicatedTrack = tags.highway === 'cycleway' || tags.cycleway === 'track';
+          const isSharedOrDesignated =
+            tags.bicycle === 'designated' || tags.cycleway === 'lane' || tags.cycleway === 'shared_lane';
+
+          if (isDedicatedTrack) {
+            tracks.push({
+              id: osmId,
+              feature: {
+                type: 'Feature',
+                properties: {
+                  name: tags['name:zh'] || tags.name || '單車徑',
+                  source: 'OSM'
+                },
+                geometry: { type: 'LineString', coordinates: coords }
+              }
+            });
+          } else if (isSharedOrDesignated) {
+            shared.push({
+              id: osmId,
+              feature: {
+                type: 'Feature',
+                properties: {
+                  name: tags['name:zh'] || tags.name || '共用單車通道',
+                  source: 'OSM'
+                },
+                geometry: { type: 'LineString', coordinates: coords }
+              }
+            });
+          }
+        }
+      }
+
+      // 2. Bicycle Parking (nodes & way centroids)
+      if (tags.amenity === 'bicycle_parking') {
+        const pt = this._getElementPoint(el);
+        if (pt) {
+          const cap = tags.capacity ? `約 ${tags.capacity} 個單車泊位` : '合法單車泊車位';
+          parking.push({
+            id: osmId,
+            feature: {
+              type: 'Feature',
+              properties: {
+                name: tags['name:zh'] || tags.name || '單車泊車位',
+                address: tags['addr:street'] || tags.description || 'OpenStreetMap 單車停泊處',
+                capacity: cap
+              },
+              geometry: { type: 'Point', coordinates: pt }
+            }
           });
         }
       }
 
-      // Dismount zones or bicycle ramps
+      // 3. Dismount zones or bicycle ramps
       if (tags.bicycle === 'dismount' || tags['ramp:bicycle'] === 'yes') {
-        const pt = el.type === 'node' ? [el.lon, el.lat] : el.center ? [el.center.lon, el.center.lat] : null;
+        const pt = this._getElementPoint(el);
         if (pt) {
           const isRamp = tags['ramp:bicycle'] === 'yes' && tags.bicycle !== 'dismount';
           hazards.push({
-            type: 'Feature',
-            properties: {
-              kind: isRamp ? 'ramp' : 'dismount',
-              title: isRamp ? '設有單車斜道' : '必須落車推車',
-              detail: tags['name:zh'] || tags.name || (isRamp ? '此處設有單車推車斜道，請小心使用。' : 'OSM 標記為推車區，請落車推車通過。')
-            },
-            geometry: { type: 'Point', coordinates: pt }
+            id: osmId,
+            feature: {
+              type: 'Feature',
+              properties: {
+                kind: isRamp ? 'ramp' : 'dismount',
+                title: isRamp ? '設有單車斜道' : '必須落車推車',
+                detail:
+                  tags['name:zh'] ||
+                  tags.name ||
+                  (isRamp ? '此處設有單車推車斜道，請小心使用。' : 'OSM 標記為推車區，請落車推車通過。')
+              },
+              geometry: { type: 'Point', coordinates: pt }
+            }
           });
         }
       }
 
-      // Steps without cycle ramp
+      // 4. Steps without cycle ramp
       if (tags.highway === 'steps' && tags['ramp:bicycle'] !== 'yes') {
-        const pt = el.center ? [el.center.lon, el.center.lat] : null;
+        const pt = this._getElementPoint(el);
         if (pt) {
           steps.push({
-            type: 'Feature',
-            properties: {
-              title: '階梯／單車禁區',
-              detail: '此處為無斜道階梯，騎行請繞道。'
-            },
-            geometry: { type: 'Point', coordinates: pt }
+            id: osmId,
+            feature: {
+              type: 'Feature',
+              properties: {
+                title: '階梯／單車禁區',
+                detail: '此處為無斜道階梯，騎行請繞道。'
+              },
+              geometry: { type: 'Point', coordinates: pt }
+            }
           });
         }
       }
 
-      // Supply POIs (Toilets, Drinking Water, Convenience Stores)
-      if (el.type === 'node' && (tags.amenity === 'toilets' || tags.amenity === 'drinking_water' || tags.shop === 'convenience')) {
+      // 5. Supply POIs (Toilets, Drinking Water, Convenience Stores)
+      if (
+        el.type === 'node' &&
+        (tags.amenity === 'toilets' || tags.amenity === 'drinking_water' || tags.shop === 'convenience')
+      ) {
         let poiType = 'store';
         let icon = '🏪';
         let label = '便利店';
@@ -722,42 +729,74 @@ export class CycleMapEngine {
           label = '飲水機';
         }
         pois.push({
-          type: 'Feature',
-          properties: {
-            poiType,
-            icon,
-            name: tags['name:zh'] || tags.name || label,
-            detail: `${label} · 單車沿途補給點`
-          },
-          geometry: { type: 'Point', coordinates: [el.lon, el.lat] }
+          id: osmId,
+          feature: {
+            type: 'Feature',
+            properties: {
+              poiType,
+              icon,
+              name: tags['name:zh'] || tags.name || label,
+              detail: `${label} · 單車沿途補給點`
+            },
+            geometry: { type: 'Point', coordinates: [el.lon, el.lat] }
+          }
         });
       }
     }
 
-    return {
-      shared: { type: 'FeatureCollection', features: sharedLines },
-      hazards: { type: 'FeatureCollection', features: hazards },
-      steps: { type: 'FeatureCollection', features: steps },
-      pois: { type: 'FeatureCollection', features: pois }
-    };
+    return { tracks, shared, parking, hazards, steps, pois };
   }
 
-  _applyOverpassParsed(parsed) {
-    this.osmSharedGeoJSON = parsed.shared;
-    this.osmHazardsGeoJSON = parsed.hazards;
-    this.osmStepsGeoJSON = parsed.steps;
-    this.osmPoiGeoJSON = parsed.pois;
+  _mergeOverpassParsed(parsed) {
+    (parsed.tracks || []).forEach((item) => this.featureStore.tracks.set(item.id, item.feature));
+    (parsed.shared || []).forEach((item) => this.featureStore.shared.set(item.id, item.feature));
+    (parsed.parking || []).forEach((item) => this.featureStore.parking.set(item.id, item.feature));
+    (parsed.hazards || []).forEach((item) => this.featureStore.hazards.set(item.id, item.feature));
+    (parsed.steps || []).forEach((item) => this.featureStore.steps.set(item.id, item.feature));
+    (parsed.pois || []).forEach((item) => this.featureStore.pois.set(item.id, item.feature));
 
-    this.map.getSource('osm-shared')?.setData(this.osmSharedGeoJSON);
-    this.map.getSource('hazard-points')?.setData(this.osmHazardsGeoJSON);
-    this.map.getSource('steps-points')?.setData(this.osmStepsGeoJSON);
-    this.map.getSource('poi-points')?.setData(this.osmPoiGeoJSON);
+    this._syncGeoSourcesFromStore();
+  }
+
+  _syncGeoSourcesFromStore() {
+    this.officialTracksGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.tracks.values())
+    };
+    this.osmSharedGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.shared.values())
+    };
+    this.parkingGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.parking.values())
+    };
+    this.osmHazardsGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.hazards.values())
+    };
+    this.osmStepsGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.steps.values())
+    };
+    this.osmPoiGeoJSON = {
+      type: 'FeatureCollection',
+      features: Array.from(this.featureStore.pois.values())
+    };
+
+    this.map?.getSource('official-tracks')?.setData(this.officialTracksGeoJSON);
+    this.map?.getSource('osm-shared')?.setData(this.osmSharedGeoJSON);
+    this.map?.getSource('parking-points')?.setData(this.parkingGeoJSON);
+    this.map?.getSource('hazard-points')?.setData(this.osmHazardsGeoJSON);
+    this.map?.getSource('steps-points')?.setData(this.osmStepsGeoJSON);
+    this.map?.getSource('poi-points')?.setData(this.osmPoiGeoJSON);
 
     this._notifyStatus();
   }
 
   _notifyStatus() {
     this.callbacks.onStatusUpdate?.({
+      loading: this.isFetchingOverpass,
       officialTrackCount: this.officialTracksGeoJSON.features.length,
       parkingCount: this.parkingGeoJSON.features.length,
       sharedCount: this.osmSharedGeoJSON.features.length,

@@ -232,7 +232,7 @@ async function estimateElevationGain(coords) {
 /**
  * Estimate how much of the route lies on official HK cycle tracks or dedicated bikeways.
  */
-function calculateCycleCoverage(osrmRoute, officialTracksGeoJSON) {
+function calculateCycleCoverage(osrmRoute, officialTracksGeoJSON, sharedTracksGeoJSON = null) {
   const coords = osrmRoute.geometry?.coordinates || [];
   if (coords.length === 0) return 65;
 
@@ -251,10 +251,13 @@ function calculateCycleCoverage(osrmRoute, officialTracksGeoJSON) {
     }
   }
 
-  // 2. Spatial proximity check against loaded official HK cycle track segments
+  // 2. Spatial proximity check against real Overpass/TD cycle track segments
   let trackPoints = [];
-  if (officialTracksGeoJSON && Array.isArray(officialTracksGeoJSON.features)) {
-    for (const f of officialTracksGeoJSON.features) {
+  const collections = [officialTracksGeoJSON, sharedTracksGeoJSON].filter(
+    (fc) => fc && Array.isArray(fc.features)
+  );
+  for (const fc of collections) {
+    for (const f of fc.features) {
       const g = f.geometry;
       if (!g) continue;
       if (g.type === 'LineString') {
@@ -385,7 +388,12 @@ export function getManeuverVisual(type, modifier) {
  * @param {{ mode: 'cycle_track'|'delivery_fast'|'flat_route', cruiseSpeedKmh: number, officialTracksGeoJSON?: object }} options
  */
 export async function calculateMultiWaypointRoute(waypoints, options = {}) {
-  const { mode = 'cycle_track', cruiseSpeedKmh = 16, officialTracksGeoJSON = null } = options;
+  const {
+    mode = 'cycle_track',
+    cruiseSpeedKmh = 16,
+    officialTracksGeoJSON = null,
+    sharedTracksGeoJSON = null
+  } = options;
 
   const validPoints = waypoints.filter(
     (w) => Number.isFinite(w.lat) && Number.isFinite(w.lng)
@@ -430,7 +438,7 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
   // Score candidate routes based on selected mode
   const candidates = await Promise.all(
     osrmData.routes.map(async (route) => {
-      const coverage = calculateCycleCoverage(route, officialTracksGeoJSON);
+      const coverage = calculateCycleCoverage(route, officialTracksGeoJSON, sharedTracksGeoJSON);
       const elevationGainM = await estimateElevationGain(route.geometry.coordinates);
       return { route, coverage, elevationGainM };
     })

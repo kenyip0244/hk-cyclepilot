@@ -155,8 +155,13 @@ class CyclePilotApp {
     this.mapEngine = new CycleMapEngine('map', {
       onMapClick: (coords) => this._handleMapClick(coords),
       onStatusUpdate: (stats) => {
-        this.dom.dataStatusBadge.textContent = `單車徑 ${stats.officialTrackCount} 段 · 泊位 ${stats.parkingCount} 處`;
-        this.dom.idleLayerStats.textContent = `已載入官方單車徑、${stats.parkingCount} 個泊位及 ${stats.hazardCount} 個推車提示`;
+        const totalTracks = stats.officialTrackCount + stats.sharedCount;
+        if (stats.loading) {
+          this.dom.dataStatusBadge.textContent = `載入真實單車徑中…（已載入 ${totalTracks} 條）`;
+        } else {
+          this.dom.dataStatusBadge.textContent = `已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個單車泊位`;
+        }
+        this.dom.idleLayerStats.textContent = `已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個單車泊位及 ${stats.hazardCount} 個推車提示`;
       },
       onQuickAction: async (action, payload) => {
         const name = payload.name || (await reverseGeocodeHK(payload.lat, payload.lng));
@@ -601,7 +606,8 @@ class CyclePilotApp {
       const route = await calculateMultiWaypointRoute(this.state.waypoints, {
         mode: this.state.routeMode,
         cruiseSpeedKmh: this.state.cruiseSpeedKmh,
-        officialTracksGeoJSON: this.mapEngine.officialTracksGeoJSON
+        officialTracksGeoJSON: this.mapEngine.officialTracksGeoJSON,
+        sharedTracksGeoJSON: this.mapEngine.osmSharedGeoJSON
       });
 
       this.state.activeRoute = route;
