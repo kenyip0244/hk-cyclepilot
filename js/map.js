@@ -56,28 +56,16 @@ function readCache(key) {
 const IDB_NAME = 'hk_cyclepilot_db';
 const IDB_VERSION = 1;
 const IDB_STORE = 'cycle_data';
-const IDB_KEY = 'full_hk_v1';
+const IDB_KEY = 'full_hk_v2_6regions';
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 const HK_REGIONS = [
-  {
-    name: '新界東（沙田／科學園／大埔／馬鞍山／將軍澳）',
-    bbox: '22.2800,114.1300,22.5600,114.4400',
-    startPct: 18,
-    endPct: 48
-  },
-  {
-    name: '新界西（荃灣／屯門／元朗／天水圍／大嶼山）',
-    bbox: '22.2200,113.8200,22.5400,114.1300',
-    startPct: 48,
-    endPct: 72
-  },
-  {
-    name: '九龍及港島（西九／啟德／中環海濱／東區）',
-    bbox: '22.1500,114.0800,22.3500,114.2800',
-    startPct: 72,
-    endPct: 86
-  }
+  { name: '沙田、馬料水、科學園及白石角', bbox: '22.3600,114.1700,22.4400,114.2300', targetPct: 15 },
+  { name: '大埔、吐露港、粉嶺及上水', bbox: '22.4300,114.1100,22.5300,114.2100', targetPct: 30 },
+  { name: '馬鞍山、西貢及將軍澳', bbox: '22.2900,114.2100,22.4400,114.2900', targetPct: 45 },
+  { name: '荃灣、青衣、葵涌及東涌', bbox: '22.2700,113.9100,22.3900,114.1500', targetPct: 60 },
+  { name: '元朗、天水圍及屯門', bbox: '22.3700,113.9500,22.5100,114.0800', targetPct: 75 },
+  { name: '港島海濱及九龍（啟德／西九）', bbox: '22.2600,114.1200,22.3400,114.2500', targetPct: 90 }
 ];
 
 function openCycleDB() {
@@ -398,14 +386,20 @@ export class CycleMapEngine {
     addOrUpdateSource('route-remaining', this.remainingRouteGeoJSON);
     addOrUpdateSource('route-road-warning', this.roadWarningGeoJSON);
 
-    // Z-ORDER 1: Official / Dedicated HK Cycle Track (Emerald Green #10B981, width 4px)
+    // Z-ORDER 1: Official / Dedicated HK Cycle Track (Zoom 9 -> 20 crystal clear: 2.5px -> 5px)
     if (!this.map.getLayer('official-tracks-casing')) {
       this.map.addLayer({
         id: 'official-tracks-casing',
         type: 'line',
         source: 'official-tracks',
+        minzoom: 8,
+        maxzoom: 22,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#064E3B', 'line-width': 6.5, 'line-opacity': 0.4 }
+        paint: {
+          'line-color': '#064E3B',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 9, 4, 13, 6, 17, 8],
+          'line-opacity': 0.42
+        }
       });
     }
     if (!this.map.getLayer('official-tracks-line')) {
@@ -413,23 +407,31 @@ export class CycleMapEngine {
         id: 'official-tracks-line',
         type: 'line',
         source: 'official-tracks',
+        minzoom: 8,
+        maxzoom: 22,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#10B981', 'line-width': 4, 'line-opacity': 0.95 }
+        paint: {
+          'line-color': '#10B981',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 13, 3.8, 17, 5],
+          'line-opacity': 0.96
+        }
       });
     }
 
-    // Z-ORDER 2: OSM Shared / Recommended Cycleway (Sky-Blue #3B82F6 Dashed)
+    // Z-ORDER 2: OSM Shared / Recommended Cycleway (Sky-Blue #3B82F6 Dashed, Zoom 9 -> 20)
     if (!this.map.getLayer('osm-shared-line')) {
       this.map.addLayer({
         id: 'osm-shared-line',
         type: 'line',
         source: 'osm-shared',
+        minzoom: 9,
+        maxzoom: 22,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#3B82F6',
-          'line-width': 3.5,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.8, 13, 3, 17, 4],
           'line-dasharray': [2.2, 2],
-          'line-opacity': 0.92
+          'line-opacity': 0.9
         }
       });
     }
@@ -643,9 +645,10 @@ export class CycleMapEngine {
       const cached = await idbGetFullHK();
       const hasFullHK =
         cached &&
+        cached.schemaVersion === 2 &&
         cached.isFullHKSynced === true &&
         Array.isArray(cached.tracks) &&
-        cached.tracks.length >= 60;
+        cached.tracks.length >= 200;
 
       if (hasFullHK) {
         const ageMs = Date.now() - (cached.lastUpdated || 0);
@@ -655,7 +658,7 @@ export class CycleMapEngine {
           this._syncGeoSourcesFromStore();
           const total = cached.tracks.length + (cached.shared?.length || 0);
           console.log(
-            `[HK CyclePilot] 0 秒秒開：已從 IndexedDB 載入全港單車徑（共 ${total} 條、泊位 ${cached.parking?.length || 0} 個）`
+            `[HK CyclePilot] 0 秒秒開：已從 IndexedDB 載入全港 6 區單車徑（共 ${total} 條、泊位 ${cached.parking?.length || 0} 個）`
           );
           emitProgress({
             visible: true,
@@ -677,9 +680,9 @@ export class CycleMapEngine {
     this._notifyStatus();
     emitProgress({
       visible: true,
-      percent: 8,
+      percent: 4,
       status: '正在連線香港單車路網數據庫…',
-      detail: '準備分 4 階段同步全港單車徑'
+      detail: '準備分 6 大區域完整下載全港單車徑'
     });
 
     // Reset dynamic stores before full sync (keep seed parking/hazards as base)
@@ -688,46 +691,65 @@ export class CycleMapEngine {
     this.featureStore.steps.clear();
     this.featureStore.pois.clear();
 
-    const regionTargetPcts = [25, 50, 75];
+    let completedRegions = 0;
 
     try {
       for (let i = 0; i < HK_REGIONS.length; i++) {
         const region = HK_REGIONS[i];
-        const prevPct = i === 0 ? 12 : regionTargetPcts[i - 1];
+        const prevPct = i === 0 ? 5 : HK_REGIONS[i - 1].targetPct;
         const curTracks = this.featureStore.tracks.size + this.featureStore.shared.size;
         const curParking = this.featureStore.parking.size;
 
         emitProgress({
           visible: true,
           percent: prevPct,
-          status: `正在下載全港單車徑圖資（${i + 1}/4 ${region.name}）…`,
+          status: `正在下載全港單車徑（${i + 1}/6 ${region.name}）…`,
           detail: `已下載 ${curTracks} 條單車徑 · ${curParking} 個泊位`
         });
 
-        const json = await this._queryOverpassBbox(region.bbox);
-        if (json && Array.isArray(json.elements)) {
-          const parsed = this._parseOverpassGeomResponse(json);
+        // Strict retry up to 3 attempts across mirrors if failed or returned 0 elements
+        let regionJson = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          regionJson = await this._queryOverpassBbox(region.bbox, attempt - 1);
+          if (regionJson && Array.isArray(regionJson.elements) && regionJson.elements.length > 0) {
+            break;
+          }
+          console.warn(`[HK CyclePilot] ${region.name} 第 ${attempt} 次嘗試失敗或為 0，重試下一個鏡像…`);
+          emitProgress({
+            visible: true,
+            percent: prevPct + 3,
+            status: `重試連線（${i + 1}/6 ${region.name}，第 ${attempt + 1} 次）…`,
+            detail: `已下載 ${curTracks} 條單車徑 · ${curParking} 個泊位`
+          });
+          await new Promise((r) => setTimeout(r, 700 * attempt));
+        }
+
+        if (regionJson && Array.isArray(regionJson.elements) && regionJson.elements.length > 0) {
+          const parsed = this._parseOverpassGeomResponse(regionJson);
           this._mergeOverpassParsed(parsed);
+          completedRegions++;
           console.log(
-            `[HK CyclePilot] ${region.name} 完成：專用 ${parsed.tracks.length} 條、共用 ${parsed.shared.length} 條、泊位 ${parsed.parking.length} 個`
+            `[HK CyclePilot] (${i + 1}/6) ${region.name} 完成：專用 ${parsed.tracks.length} 條、共用 ${parsed.shared.length} 條、泊位 ${parsed.parking.length} 個`
           );
+        } else {
+          console.error(`[HK CyclePilot] (${i + 1}/6) ${region.name} 3 次重試後仍未能取得資料`);
         }
 
         const updatedTracks = this.featureStore.tracks.size + this.featureStore.shared.size;
         const updatedParking = this.featureStore.parking.size;
         emitProgress({
           visible: true,
-          percent: regionTargetPcts[i],
-          status: `已完成（${i + 1}/4 ${region.name}）`,
+          percent: region.targetPct,
+          status: `已完成（${i + 1}/6 ${region.name}）`,
           detail: `已下載 ${updatedTracks} 條單車徑 · ${updatedParking} 個泊位`
         });
       }
 
-      // Stage 4/4: Merge DATA.GOV.HK & write IndexedDB
+      // Merge HK Government DATA.GOV.HK Transport Department WFS & write IndexedDB
       emitProgress({
         visible: true,
-        percent: 88,
-        status: '正在合併運輸署開放數據與建立離線索引（4/4）…',
+        percent: 94,
+        status: '正在合併運輸署單車徑開放數據與寫入離線快取…',
         detail: `已下載 ${this.featureStore.tracks.size + this.featureStore.shared.size} 條單車徑 · ${this.featureStore.parking.size} 個泊位`
       });
       await this._mergeOfficialTransportDeptData();
@@ -736,25 +758,30 @@ export class CycleMapEngine {
       const tracksArr = Array.from(this.featureStore.tracks.values());
       const sharedArr = Array.from(this.featureStore.shared.values());
       const parkingArr = Array.from(this.featureStore.parking.values());
-      const isFullHKSynced = tracksArr.length + sharedArr.length >= 60;
+      const isFullHKSynced = completedRegions >= 4 && tracksArr.length + sharedArr.length >= 200;
 
       const snapshot = {
+        schemaVersion: 2,
         isFullHKSynced,
+        completedRegions,
         lastUpdated: this.lastUpdated,
         tracks: tracksArr,
         shared: sharedArr,
         parking: parkingArr,
         hazards: Array.from(this.featureStore.hazards.values()),
-        steps: Array.from(this.featureStore.steps.values()),
+        steps: [],
         pois: Array.from(this.featureStore.pois.values())
       };
       await idbSaveFullHK(snapshot);
 
       this._syncGeoSourcesFromStore();
+      console.log(
+        `[HK CyclePilot] 全港 6 區同步完成（成功 ${completedRegions}/6 區）：共 ${tracksArr.length + sharedArr.length} 條單車徑、${parkingArr.length} 個泊位`
+      );
       emitProgress({
         visible: true,
         percent: 100,
-        status: '全港單車徑寫入離線快取完成！100%',
+        status: '全港 6 區單車徑寫入離線快取完成！100%',
         detail: `共 ${tracksArr.length + sharedArr.length} 條單車徑 · ${parkingArr.length} 個泊位`,
         done: true,
         lastUpdated: this.lastUpdated
@@ -828,7 +855,8 @@ export class CycleMapEngine {
     }
   }
 
-  async _queryOverpassBbox(bbox) {
+  async _queryOverpassBbox(bbox, mirrorOffset = 0) {
+    // Strictly query cycling infrastructure ONLY (no noisy pedestrian highway=steps!)
     const query = `
 [out:json][timeout:25];
 (
@@ -842,16 +870,16 @@ export class CycleMapEngine {
   way["bicycle"="dismount"](${bbox});
   node["ramp:bicycle"="yes"](${bbox});
   way["ramp:bicycle"="yes"](${bbox});
-  way["highway"="steps"][!"ramp:bicycle"](${bbox});
   node["amenity"~"toilets|drinking_water"](${bbox});
   node["shop"="convenience"](${bbox});
 );
 out geom;
 `;
 
+    const startIdx = (this.preferredMirrorIdx + mirrorOffset) % OVERPASS_MIRRORS.length;
     const orderedMirrors = [
-      ...OVERPASS_MIRRORS.slice(this.preferredMirrorIdx),
-      ...OVERPASS_MIRRORS.slice(0, this.preferredMirrorIdx)
+      ...OVERPASS_MIRRORS.slice(startIdx),
+      ...OVERPASS_MIRRORS.slice(0, startIdx)
     ];
 
     for (const mirror of orderedMirrors) {
@@ -875,8 +903,8 @@ out geom;
           throw new Error('Non-JSON Overpass response');
         }
         const parsedJson = JSON.parse(text);
-        if (!parsedJson || !Array.isArray(parsedJson.elements)) {
-          throw new Error('Missing elements array');
+        if (!parsedJson || !Array.isArray(parsedJson.elements) || parsedJson.elements.length === 0) {
+          throw new Error('Empty elements array');
         }
 
         this.preferredMirrorIdx = OVERPASS_MIRRORS.findIndex((m) => m.url === mirror.url);
