@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-HK" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#10B981" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CyclePilot" />
+  <meta name="description" content="HK CyclePilot 香港單車徑導航 — 整合運輸署官方單車徑、單車泊位、OSM 推車位與共用通道、多中途點規劃與粵語語音 3D 導航。" />
+  <title>HK CyclePilot 香港單車徑導航</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+
+  <!-- MapLibre GL JS 4.7.1 -->
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Fullscreen 3D Interactive Map -->
+    <main id="map" class="map-canvas" aria-label="香港單車徑互動地圖"></main>
+
+    <!-- Map Pick Banner (when picking a waypoint on map) -->
+    <div id="map-pick-banner" class="map-pick-banner hidden" role="status">
+      <div class="map-pick-info">
+        <span class="pulse-dot"></span>
+        <span id="map-pick-text">請在地圖上點選位置</span>
+      </div>
+      <button id="btn-cancel-pick" class="btn-chip-danger" type="button">取消</button>
+    </div>
+
+    <!-- =========================================================
+         LAYER 1: TOP FLOATING BAR (Planning Mode OR Nav Banner)
+         ========================================================= -->
+    <header id="top-floating-bar" class="top-floating-bar">
+      <!-- A. Planning Mode Card -->
+      <section id="planning-panel" class="glass-card planning-card" aria-label="路線規劃面板">
+        <div class="planning-header">
+          <div class="brand-row">
+            <span class="brand-logo" aria-hidden="true">🚲</span>
+            <div class="brand-titles">
+              <h1 class="brand-name">HK CyclePilot</h1>
+              <span class="brand-sub" id="data-status-badge">載入香港單車路網…</span>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button id="btn-poi-toggle" class="icon-pill-btn" type="button" title="顯示沿途補給（公廁／飲水機／便利店）" aria-pressed="false">
+              <span>💧</span>
+              <span class="pill-label">補給</span>
+            </button>
+            <button id="btn-settings" class="icon-btn-sm" type="button" title="導航設定" aria-label="導航設定">⚙️</button>
+            <button id="btn-collapse-plan" class="icon-btn-sm" type="button" title="收合／展開規劃面板" aria-label="收合或展開規劃面板">▲</button>
+          </div>
+        </div>
+
+        <!-- Collapsible Body -->
+        <div id="planning-body" class="planning-body">
+          <!-- Multi-Waypoint List -->
+          <div id="waypoints-container" class="waypoints-list" role="list" aria-label="起點、中途點與終點清單"></div>
+
+          <!-- Waypoint Actions & Route Mode -->
+          <div class="plan-toolbar">
+            <button id="btn-add-waypoint" class="btn-add-wp" type="button">
+              <span>＋</span> 新增中途點
+            </button>
+            <button id="btn-swap-endpoints" class="btn-subtle" type="button" title="對調起點與終點">⇅ 對調</button>
+            <button id="btn-calc-route" class="btn-primary-sm" type="button">規劃路線</button>
+          </div>
+
+          <!-- 3 Route Preference Modes -->
+          <div class="route-modes" role="radiogroup" aria-label="路線偏好模式">
+            <button class="mode-pill active" data-mode="cycle_track" role="radio" aria-checked="true" type="button">
+              🛤️ 純單車徑
+            </button>
+            <button class="mode-pill" data-mode="delivery_fast" role="radio" aria-checked="false" type="button">
+              ⚡ 外賣極速
+            </button>
+            <button class="mode-pill" data-mode="flat_route" role="radio" aria-checked="false" type="button">
+              ⛰️ 避斜護腿
+            </button>
+          </div>
+
+          <!-- Quick Destination Chips -->
+          <div class="quick-chips-scroll" aria-label="熱門單車地點快捷選擇">
+            <button class="quick-chip" data-lat="22.4264" data-lng="114.2108" data-name="香港科學園" type="button">科學園</button>
+            <button class="quick-chip" data-lat="22.4134" data-lng="114.2102" data-name="港鐵大學站" type="button">大學站</button>
+            <button class="quick-chip" data-lat="22.4328" data-lng="114.2022" data-name="白石角海濱長廊" type="button">白石角海濱</button>
+            <button class="quick-chip" data-lat="22.4508" data-lng="114.1795" data-name="大埔海濱公園" type="button">大埔海濱公園</button>
+            <button class="quick-chip" data-lat="22.3652" data-lng="114.1116" data-name="荃灣海濱公園" type="button">荃灣海濱公園</button>
+          </div>
+
+          <!-- Compact Map Legend -->
+          <div class="map-legend" aria-label="地圖圖例">
+            <span class="legend-item"><i class="lg-line lg-official"></i>官方單車徑</span>
+            <span class="legend-item"><i class="lg-line lg-shared"></i>共用通道</span>
+            <span class="legend-item"><i class="lg-dot lg-dismount"></i>推車／斜道</span>
+            <span class="legend-item"><i class="lg-dot lg-steps"></i>階梯禁區</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- B. Navigation Mode Turn-by-Turn Banner -->
+      <section id="nav-banner" class="nav-banner hidden" aria-label="即時轉向導航指引">
+        <div class="nav-main-row">
+          <div class="nav-arrow-box" id="nav-arrow-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </div>
+          <div class="nav-text-col">
+            <div class="nav-distance" id="nav-step-dist">0 米</div>
+            <div class="nav-instruction" id="nav-step-road">準備出發</div>
+          </div>
+          <button id="btn-voice-toggle" class="nav-voice-btn" type="button" title="開關粵語語音播報" aria-label="開關粵語語音播報">🔊</button>
+        </div>
+        <div id="nav-hazard-alert" class="nav-hazard-alert hidden" role="alert">
+          ⚠️ <span id="nav-hazard-text">前方注意落車推車位</span>
+        </div>
+        <div class="nav-then-bar" id="nav-then-bar">
+          <span class="then-label">再下一步</span>
+          <span id="nav-next-preview" class="then-text">沿單車徑直行</span>
+        </div>
+      </section>
+    </header>
+
+    <!-- =========================================================
+         LAYER 2: RIGHT FLOATING ACTION BUTTONS (4 × 48px)
+         ========================================================= -->
+    <aside id="right-fab-stack" class="right-fab-stack" aria-label="地圖快捷控制列">
+      <button id="btn-view-mode" class="fab-btn" type="button" title="切換 2D 北上 / 3D 傾斜跟隨" aria-label="切換 2D 或 3D 視角">
+        <span class="fab-label-bold" id="view-mode-label">2D</span>
+      </button>
+      <button id="btn-parking-layer" class="fab-btn active" type="button" title="開關合法單車泊位 (P) 圖層" aria-label="開關合法單車泊位圖層" aria-pressed="true">
+        <span class="fab-parking-badge">P</span>
+      </button>
+      <button id="btn-theme-toggle" class="fab-btn" type="button" title="切換日間高對比 / 夜間深色模式" aria-label="切換日間或夜間模式">
+        <span id="theme-icon">🌙</span>
+      </button>
+      <button id="btn-gps-center" class="fab-btn" type="button" title="GPS 重新置中定位" aria-label="GPS 重新置中定位">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+          <circle cx="12" cy="12" r="7" stroke-opacity="0.45" />
+        </svg>
+      </button>
+    </aside>
+
+    <!-- =========================================================
+         LAYER 3: DRAGGABLE 3-STATE BOTTOM SHEET
+         ========================================================= -->
+    <section id="bottom-sheet" class="bottom-sheet state-collapsed" aria-label="路線資訊與導航面板">
+      <div id="sheet-handle" class="sheet-handle-area" role="button" tabindex="0" aria-label="拖拉調整底部面板高度">
+        <div class="sheet-drag-pill"></div>
+      </div>
+
+      <div class="sheet-content">
+        <!-- State 1: Idle / No route yet -->
+        <div id="sheet-idle" class="sheet-view">
+          <div class="idle-summary-row">
+            <div>
+              <h2 class="sheet-title">準備騎行香港單車徑</h2>
+              <p class="sheet-subtitle" id="idle-layer-stats">點擊上方終點或快捷地點開始規劃多點路線</p>
+            </div>
+            <button id="btn-quick-demo-route" class="btn-outline-emerald" type="button">示範路線</button>
+          </div>
+          <div class="idle-tips-grid">
+            <div class="tip-card">
+              <strong>長按／點擊地圖</strong>
+              <span>可直接設為終點或新增中途點</span>
+            </div>
+            <div class="tip-card">
+              <strong>單車泊位與推車位</strong>
+              <span>點擊藍色 P 或琥珀標記查看詳情</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- State 2: Route Preview -->
+        <div id="sheet-preview" class="sheet-view hidden">
+          <div class="preview-top-row">
+            <div class="preview-headline">
+              <span class="preview-eta-big" id="preview-duration">-- 分鐘</span>
+              <span class="preview-dist-big" id="preview-distance">-- km</span>
+            </div>
+            <span class="mode-badge" id="preview-mode-badge">🛤️ 純單車徑</span>
+          </div>
+
+          <!-- Stats Metrics Strip -->
+          <div class="metrics-strip">
+            <div class="metric-chip">
+              <span class="metric-label">單車徑覆蓋</span>
+              <strong class="metric-val val-emerald" id="preview-coverage">--%</strong>
+            </div>
+            <div class="metric-chip">
+              <span class="metric-label">總爬升</span>
+              <strong class="metric-val" id="preview-elevation">+0 m</strong>
+            </div>
+            <div class="metric-chip">
+              <span class="metric-label">巡航時速</span>
+              <strong class="metric-val" id="preview-speed">16 km/h</strong>
+            </div>
+          </div>
+
+          <!-- Segment Distances -->
+          <div id="segment-pills" class="segment-pills"></div>
+
+          <!-- Primary CTA Buttons -->
+          <div class="cta-row">
+            <button id="btn-start-nav" class="btn-start-nav" type="button">
+              ▶ 開始語音導航
+            </button>
+            <button id="btn-sim-nav" class="btn-sim-nav" type="button" title="室內模擬沿線騎行測試">
+              🎮 模擬導航
+            </button>
+          </div>
+
+          <!-- Full Turn-by-Turn Steps List (Visible in Half / Full) -->
+          <div class="steps-section">
+            <div class="steps-header">
+              <h3>分段路線指引</h3>
+              <span id="steps-count-badge" class="steps-count">0 步</span>
+            </div>
+            <ol id="steps-list" class="steps-list"></ol>
+          </div>
+        </div>
+
+        <!-- State 3: Active Navigation Speedometer Bar -->
+        <div id="sheet-navigating" class="sheet-view hidden">
+          <div class="nav-hud-row">
+            <div class="speedometer-box">
+              <span class="speed-number" id="nav-speed-val">0</span>
+              <span class="speed-unit">km/h</span>
+            </div>
+            <div class="nav-metrics-col">
+              <div class="nav-eta-line">
+                <strong id="nav-eta-time">--:--</strong>
+                <span class="eta-tag">預計到達</span>
+                <span id="sim-mode-tag" class="sim-tag hidden">模擬中</span>
+              </div>
+              <div class="nav-rem-line">
+                <span id="nav-rem-dist">-- km</span>
+                <span class="sep-dot">•</span>
+                <span id="nav-rem-min">-- 分鐘</span>
+              </div>
+            </div>
+            <button id="btn-stop-nav" class="btn-stop-nav" type="button">結束導航</button>
+          </div>
+          <!-- Expanded Navigation Info (visible if user drags sheet up during nav) -->
+          <div class="nav-extra-panel">
+            <div class="nav-extra-row">
+              <span id="nav-wakelock-status">🔆 螢幕常亮保護中</span>
+              <span id="nav-waypoint-progress">前往終點</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings Modal -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="glass-card modal-card">
+        <div class="modal-header">
+          <h2 id="settings-title">⚙️ 騎行與導航設定</h2>
+          <button id="btn-close-settings" class="icon-btn-sm" type="button" aria-label="關閉設定">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="setting-item">
+            <div class="setting-label-row">
+              <label for="input-cruise-speed">預設巡航時速（計算預計時間）</label>
+              <strong id="label-cruise-speed">16 km/h</strong>
+            </div>
+            <input id="input-cruise-speed" type="range" min="10" max="28" step="1" value="16" />
+            <div class="range-hints">
+              <span>10 km/h 慢遊</span>
+              <span>16 km/h 標準</span>
+              <span>28 km/h 公路車</span>
+            </div>
+          </div>
+
+          <div class="setting-item setting-toggle-row">
+            <div>
+              <strong>粵語語音播報（zh-HK）</strong>
+              <p class="setting-desc">接近轉彎 50 米及推車區自動播報</p>
+            </div>
+            <input id="toggle-voice-setting" type="checkbox" checked class="switch-input" />
+          </div>
+
+          <div class="setting-item setting-toggle-row">
+            <div>
+              <strong>轉彎震動提示</strong>
+              <p class="setting-desc">播報時同步觸發手機短震動</p>
+            </div>
+            <input id="toggle-vibrate-setting" type="checkbox" checked class="switch-input" />
+          </div>
+
+          <div class="setting-actions">
+            <button id="btn-test-voice" class="btn-outline-emerald" type="button">🔊 測試粵語播報</button>
+            <button id="btn-clear-cache" class="btn-subtle" type="button">🗑️ 清除路網快取</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  </div>
+
+  <!-- MapLibre GL JS -->
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <!-- App Modules (ES6) -->
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
