@@ -1977,3 +1977,49 @@ input {
   width: 100%;
   height: 38px;
 }
+
+/* ==========================================================================
+   FULL-SCREEN SYNC OVERLAY (z-index: 9999)
+   ========================================================================== */
+.sync-fullscreen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+.sync-fullscreen-overlay.fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sync-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 900;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);
+}
+
+.sync-brand-icon {
+  font-size: 18px;
+}
+
+.sync-footnote {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}

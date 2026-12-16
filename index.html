@@ -16,7 +16,7 @@
 
   <!-- MapLibre GL JS 4.7.1 -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/style.css?v=4" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -300,20 +300,24 @@
     </section>
 
     <!-- =========================================================
-         FULL-HK CYCLEWAY SYNC PROGRESS MODAL (IndexedDB 7-Day Cache)
+         FULL-SCREEN HK CYCLEWAY SYNC OVERLAY (z-index: 9999)
          ========================================================= -->
-    <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div id="sync-modal" class="sync-fullscreen-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
       <div class="glass-card sync-card">
-        <div class="sync-icon-wrap">🗺️</div>
-        <h2 id="sync-modal-title" class="sync-title">正在同步全港單車徑圖資</h2>
-        <p id="sync-status-text" class="sync-status-text">正在連線香港單車路網數據庫…</p>
+        <div class="sync-brand-badge">
+          <span class="sync-brand-icon">🚲</span>
+          <span class="sync-brand-text">HK CyclePilot</span>
+        </div>
+        <h2 id="sync-modal-title" class="sync-title">正在下載全香港單車徑圖資</h2>
+        <p id="sync-status-text" class="sync-status-text">正在檢查 IndexedDB 全港離線快取…</p>
         <div class="progress-track">
           <div id="sync-progress-fill" class="progress-fill" style="width: 0%"></div>
         </div>
         <div class="sync-meta-row">
           <span id="sync-progress-pct" class="sync-pct">0%</span>
-          <span id="sync-detail-count" class="sync-detail">IndexedDB 7 日離線快取</span>
+          <span id="sync-detail-count" class="sync-detail">已下載 0 條單車徑 · 0 個泊位</span>
         </div>
+        <p class="sync-footnote">首次下載後將儲存於本機 7 日離線快取，日後開啟 0 秒秒開地圖</p>
         <button id="btn-sync-bg" class="btn-subtle sync-bg-btn" type="button">背景繼續下載並先進入地圖</button>
       </div>
     </div>
@@ -383,6 +387,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
   <!-- App Modules (ES6) -->
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=4"></script>
 </body>
 </html>

@@ -1,21 +1,22 @@
 /**
- * HK CyclePilot Service Worker
- * Caches static app shell + MapLibre assets + map tiles / cycle data for offline resilience.
+ * HK CyclePilot Service Worker (v4)
+ * - Network-First for same-origin app shell (index.html, css, js) so updates apply immediately on refresh
+ * - Automatically purges all old caches on activate
+ * - Cache-First for MapLibre / Turf CDN & Stale-While-Revalidate for OpenFreeMap tiles
  */
 
-const CACHE_VERSION = 'hk-cyclepilot-v1.6.0';
-const STATIC_CACHE = `${CACHE_VERSION}-static`;
-const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
+const CACHE_NAME = 'hk-cyclepilot-v4';
+const RUNTIME_CACHE = 'hk-cyclepilot-v4-runtime';
 
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/style.css',
+  './css/style.css?v=4',
   './js/voice.js',
   './js/routing.js',
   './js/map.js',
-  './js/app.js',
+  './js/app.js?v=4',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -26,27 +27,33 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => {
-      return Promise.allSettled(
-        STATIC_ASSETS.map((url) =>
-          cache.add(url).catch((err) => {
-            console.warn('[SW] Failed to precache:', url, err);
-          })
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          STATIC_ASSETS.map((url) =>
+            cache.add(url).catch((err) => {
+              console.warn('[SW] Failed to precache:', url, err);
+            })
+          )
         )
-      );
-    }).then(() => self.skipWaiting())
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE)
-          .map((key) => caches.delete(key))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME && key !== RUNTIME_CACHE)
+            .map((key) => caches.delete(key))
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
 });
 
@@ -55,53 +62,53 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  const isSameOrigin = url.origin === self.location.origin;
 
-  // Navigation requests: network first, fallback to cached index.html
-  if (request.mode === 'navigate') {
+  // Same-origin HTML/CSS/JS/manifest: Network-First so new deployments take effect immediately
+  if (request.mode === 'navigate' || isSameOrigin) {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(STATIC_CACHE).then((c) => c.put('./index.html', clone));
+          if (res && res.status === 200) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(request, clone));
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match(request).then((c) => c || caches.match('./index.html')))
     );
     return;
   }
 
-  // Same-origin static assets & MapLibre CDN: Cache-First with background refresh
-  const isSameOrigin = url.origin === self.location.origin;
-  const isMapLibreCdn = url.hostname === 'unpkg.com';
-  if (isSameOrigin || isMapLibreCdn) {
+  // External static libs (MapLibre, Turf): Cache-First
+  if (url.hostname === 'unpkg.com' || url.hostname === 'cdn.jsdelivr.net') {
     event.respondWith(
       caches.match(request).then((cached) => {
-        const networkPromise = fetch(request)
+        const net = fetch(request)
           .then((res) => {
             if (res && res.status === 200) {
               const clone = res.clone();
-              caches.open(STATIC_CACHE).then((c) => c.put(request, clone));
+              caches.open(CACHE_NAME).then((c) => c.put(request, clone));
             }
             return res;
           })
           .catch(() => cached);
-        return cached || networkPromise;
+        return cached || net;
       })
     );
     return;
   }
 
-  // Map tiles (OpenFreeMap) & Government GeoJSON: Stale-While-Revalidate in RUNTIME_CACHE
-  const isTileOrGeo =
+  // Map tiles (OpenFreeMap) & Government GeoJSON: Stale-While-Revalidate
+  if (
     url.hostname.includes('tiles.openfreemap.org') ||
     url.hostname.includes('portal.csdi.gov.hk') ||
-    url.hostname.includes('static.data.gov.hk');
-
-  if (isTileOrGeo) {
+    url.hostname.includes('static.data.gov.hk')
+  ) {
     event.respondWith(
       caches.open(RUNTIME_CACHE).then((cache) =>
         cache.match(request).then((cached) => {
-          const fetchPromise = fetch(request)
+          const net = fetch(request)
             .then((res) => {
               if (res && res.status === 200) {
                 cache.put(request, res.clone());
@@ -109,7 +116,7 @@ self.addEventListener('fetch', (event) => {
               return res;
             })
             .catch(() => cached);
-          return cached || fetchPromise;
+          return cached || net;
         })
       )
     );

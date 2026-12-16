@@ -227,7 +227,7 @@ class CyclePilotApp {
   _handleSyncProgress(info) {
     if (!info) return;
     if (info.visible && !this.state.syncDismissedToBg) {
-      this.dom.syncModal.classList.remove('hidden');
+      this.dom.syncModal.classList.remove('hidden', 'fade-out');
     }
     if (typeof info.percent === 'number') {
       this.dom.syncProgressFill.style.width = `${Math.min(100, Math.max(0, info.percent))}%`;
@@ -241,9 +241,13 @@ class CyclePilotApp {
     }
     if (info.done) {
       setTimeout(() => {
-        this.dom.syncModal.classList.add('hidden');
-        this.state.syncDismissedToBg = false;
-      }, 650);
+        this.dom.syncModal.classList.add('fade-out');
+        setTimeout(() => {
+          this.dom.syncModal.classList.add('hidden');
+          this.dom.syncModal.classList.remove('fade-out');
+          this.state.syncDismissedToBg = false;
+        }, 360);
+      }, 500);
       this.showToast('✅ 全港單車徑離線圖資已更新完成');
     } else if (info.visible === false) {
       this.dom.syncModal.classList.add('hidden');
@@ -1370,10 +1374,20 @@ class CyclePilotApp {
 
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      });
+
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch((err) => {
-          console.warn('[SW] Registration failed:', err);
-        });
+        navigator.serviceWorker
+          .register('./sw.js', { updateViaCache: 'none' })
+          .then((reg) => reg.update().catch(() => {}))
+          .catch((err) => {
+            console.warn('[SW] Registration failed:', err);
+          });
       });
     }
   }

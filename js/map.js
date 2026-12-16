@@ -244,8 +244,12 @@ export class CycleMapEngine {
     });
 
     this.map.on('load', () => {
-      this.syncFullHKCycleData({ force: false });
+      // Sync any already-loaded IndexedDB/full-HK features onto the ready map sources
+      this._syncGeoSourcesFromStore();
     });
+
+    // Start checking IndexedDB & triggering Full-HK Sync immediately on boot (no waiting for tiles)
+    this.syncFullHKCycleData({ force: false });
 
     // Lightweight center-move callback only for Center Crosshair Map-Pick mode (NO Overpass fetch on pan!)
     this.map.on('moveend', () => {
@@ -637,7 +641,13 @@ export class CycleMapEngine {
 
     if (!force) {
       const cached = await idbGetFullHK();
-      if (cached && Array.isArray(cached.tracks) && cached.tracks.length > 0) {
+      const hasFullHK =
+        cached &&
+        cached.isFullHKSynced === true &&
+        Array.isArray(cached.tracks) &&
+        cached.tracks.length >= 60;
+
+      if (hasFullHK) {
         const ageMs = Date.now() - (cached.lastUpdated || 0);
         if (ageMs < SEVEN_DAYS_MS) {
           this.lastUpdated = cached.lastUpdated;
@@ -646,10 +656,10 @@ export class CycleMapEngine {
           console.log(
             `[HK CyclePilot] 0 秒秒開：已從 IndexedDB 載入全港單車徑（專用 ${cached.tracks.length} 條、共用 ${cached.shared?.length || 0} 條、泊位 ${cached.parking?.length || 0} 個）`
           );
-          emitProgress({ visible: false, percent: 100, status: '離線快取已就緒', lastUpdated: this.lastUpdated });
+          emitProgress({ visible: false, percent: 100, status: '全港離線快取已就緒', lastUpdated: this.lastUpdated });
           return;
         }
-        // Cache exists but expired (>7 days): render immediately while syncing fresh data
+        // Expired (>7 days): render immediately while syncing fresh data
         this._loadArraySnapshotIntoStore(cached);
         this._syncGeoSourcesFromStore();
       }
@@ -661,7 +671,7 @@ export class CycleMapEngine {
       visible: true,
       percent: 10,
       status: '正在連線香港單車路網數據庫…',
-      detail: '準備全港分區同步'
+      detail: '已下載 0 條單車徑 · 0 個泊位'
     });
 
     // Reset dynamic stores before full sync (keep seed parking/hazards as base)
@@ -670,59 +680,70 @@ export class CycleMapEngine {
     this.featureStore.steps.clear();
     this.featureStore.pois.clear();
 
-    let totalDownloadedWays = 0;
+    const regionTargetPcts = [25, 50, 75];
 
     try {
       for (let i = 0; i < HK_REGIONS.length; i++) {
         const region = HK_REGIONS[i];
+        const prevPct = i === 0 ? 12 : regionTargetPcts[i - 1];
+        const curTracks = this.featureStore.tracks.size + this.featureStore.shared.size;
+        const curParking = this.featureStore.parking.size;
+
         emitProgress({
           visible: true,
-          percent: region.startPct,
-          status: `正在下載全港單車徑幾何軌跡（${region.name}）…`,
-          detail: `區域 ${i + 1} / ${HK_REGIONS.length}`
+          percent: prevPct,
+          status: `正在下載全港單車徑（${i + 1}/3：${region.name}）…`,
+          detail: `已下載 ${curTracks} 條單車徑 · ${curParking} 個泊位`
         });
 
         const json = await this._queryOverpassBbox(region.bbox);
         if (json && Array.isArray(json.elements)) {
           const parsed = this._parseOverpassGeomResponse(json);
           this._mergeOverpassParsed(parsed);
-          totalDownloadedWays += parsed.tracks.length + parsed.shared.length;
           console.log(
             `[HK CyclePilot] ${region.name} 完成：專用 ${parsed.tracks.length} 條、共用 ${parsed.shared.length} 條、泊位 ${parsed.parking.length} 個`
           );
         }
 
+        const updatedTracks = this.featureStore.tracks.size + this.featureStore.shared.size;
+        const updatedParking = this.featureStore.parking.size;
         emitProgress({
           visible: true,
-          percent: region.endPct,
-          status: `已完成 ${region.name}（累計 ${totalDownloadedWays} 條單車徑）`,
-          detail: `區域 ${i + 1} / ${HK_REGIONS.length}`
+          percent: regionTargetPcts[i],
+          status: `已完成 ${region.name}`,
+          detail: `已下載 ${updatedTracks} 條單車徑 · ${updatedParking} 個泊位`
         });
       }
 
       // Optional non-blocking merge from HK Government DATA.GOV.HK Transport Department WFS
       emitProgress({
         visible: true,
-        percent: 90,
-        status: '正在索引全港單車泊位、推車提示與運輸署開放數據…',
-        detail: '合併去重中'
+        percent: 88,
+        status: '正在索引單車泊位、推車提示與運輸署開放數據…',
+        detail: `已下載 ${this.featureStore.tracks.size + this.featureStore.shared.size} 條單車徑 · ${this.featureStore.parking.size} 個泊位`
       });
       await this._mergeOfficialTransportDeptData();
 
-      // Save full snapshot to IndexedDB with 7-day timestamp
+      // Save full snapshot to IndexedDB with isFullHKSynced = true and 7-day timestamp
       emitProgress({
         visible: true,
         percent: 96,
         status: '正在寫入 IndexedDB 7 日離線快取…',
-        detail: '完成後將支援 0 秒秒開'
+        detail: `已下載 ${this.featureStore.tracks.size + this.featureStore.shared.size} 條單車徑 · ${this.featureStore.parking.size} 個泊位`
       });
 
       this.lastUpdated = Date.now();
+      const tracksArr = Array.from(this.featureStore.tracks.values());
+      const sharedArr = Array.from(this.featureStore.shared.values());
+      const parkingArr = Array.from(this.featureStore.parking.values());
+      const isFullHKSynced = tracksArr.length + sharedArr.length >= 60;
+
       const snapshot = {
+        isFullHKSynced,
         lastUpdated: this.lastUpdated,
-        tracks: Array.from(this.featureStore.tracks.values()),
-        shared: Array.from(this.featureStore.shared.values()),
-        parking: Array.from(this.featureStore.parking.values()),
+        tracks: tracksArr,
+        shared: sharedArr,
+        parking: parkingArr,
         hazards: Array.from(this.featureStore.hazards.values()),
         steps: Array.from(this.featureStore.steps.values()),
         pois: Array.from(this.featureStore.pois.values())
@@ -733,8 +754,8 @@ export class CycleMapEngine {
       emitProgress({
         visible: true,
         percent: 100,
-        status: `寫入離線快取完成！（共 ${snapshot.tracks.length + snapshot.shared.length} 條單車徑）`,
-        detail: '下次開啟自動 0 秒秒開',
+        status: `全港單車徑寫入離線快取完成！`,
+        detail: `共 ${tracksArr.length + sharedArr.length} 條單車徑 · ${parkingArr.length} 個泊位`,
         done: true,
         lastUpdated: this.lastUpdated
       });
