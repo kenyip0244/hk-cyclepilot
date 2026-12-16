@@ -1,13 +1,14 @@
 /**
  * HK CyclePilot — Main Application Controller
- * - Multi-waypoint state & Nominatim autocomplete UI
- * - URL Query Deep Link (?dest_lat=...&dest_lng=...&dest_name=...&autostart=1 & multi-waypoints)
- * - 3-State Draggable Bottom Sheet (Collapsed / Half / Full)
- * - Live GPS Navigation & Indoor Demo Simulation Controller
+ * - Full-HK IndexedDB 7-Day Preload & Sync Progress Modal + Manual Sync
+ * - Google Maps Style Full-Screen Search Overlay + Recent History + Center Crosshair Map-Pick
+ * - Multi-waypoint routing, Dynamic Traveled/Remaining Route Highlight, URL Deep Links
+ * - 3-State Draggable Bottom Sheet, Live GPS Navigation & Indoor Demo Simulation
  */
 
-import { CycleMapEngine, clearAllGeoCaches } from './map.js';
+import { CycleMapEngine, clearAllGeoCaches, SEVEN_DAYS_MS } from './map.js';
 import {
+  HK_PRESET_PLACES,
   searchHKPlaces,
   reverseGeocodeHK,
   calculateMultiWaypointRoute,
@@ -24,6 +25,8 @@ const MODE_LABELS = {
   flat_route: '⛰️ 避斜護腿'
 };
 
+const RECENT_SEARCH_KEY = 'hkcp_recent_searches_v1';
+
 class CyclePilotApp {
   constructor() {
     this.voice = new VoiceController();
@@ -36,13 +39,17 @@ class CyclePilotApp {
       is3D: false,
       showParking: true,
       showSupplyPOIs: false,
-      sheetState: 'collapsed', // 'collapsed' | 'half' | 'full'
+      sheetState: 'collapsed',
       userLocation: { lat: 22.4264, lng: 114.2108, heading: 0, speedKmh: 0, isRealGps: false },
       waypoints: [
         { id: this._uid(), name: '我的目前 GPS 位置', lat: 22.4264, lng: 114.2108, isGps: true },
         { id: this._uid(), name: '', lat: null, lng: null, isGps: false }
       ],
+      searchTargetIdx: null,
       pickingIndex: null,
+      pickedCenterCoords: null,
+      pickedCenterName: '',
+      syncDismissedToBg: false,
       activeRoute: null,
       isNavigating: false,
       isSimulating: false,
@@ -53,8 +60,8 @@ class CyclePilotApp {
 
     this.gpsWatchId = null;
     this.simIntervalId = null;
-    this.simState = null;
-    this.searchDebounceMap = new Map();
+    this.searchDebounceTimer = null;
+    this.pinReverseTimer = null;
 
     this._cacheDom();
     this._applyTheme(this.state.theme, false);
@@ -75,6 +82,7 @@ class CyclePilotApp {
     this.dom = {
       planningPanel: document.getElementById('planning-panel'),
       btnCollapsePlan: document.getElementById('btn-collapse-plan'),
+      btnQuickSync: document.getElementById('btn-quick-sync'),
       dataStatusBadge: document.getElementById('data-status-badge'),
       waypointsContainer: document.getElementById('waypoints-container'),
       btnAddWaypoint: document.getElementById('btn-add-waypoint'),
@@ -94,10 +102,32 @@ class CyclePilotApp {
       navNextPreview: document.getElementById('nav-next-preview'),
       btnVoiceToggle: document.getElementById('btn-voice-toggle'),
 
-      mapPickBanner: document.getElementById('map-pick-banner'),
-      mapPickText: document.getElementById('map-pick-text'),
+      // Center Crosshair Map-Pick UI
+      centerPinOverlay: document.getElementById('center-pin-overlay'),
+      centerPinBar: document.getElementById('center-pin-bar'),
+      pinBarRole: document.getElementById('pin-bar-role'),
+      pinBarAddress: document.getElementById('pin-bar-address'),
       btnCancelPick: document.getElementById('btn-cancel-pick'),
+      btnConfirmPick: document.getElementById('btn-confirm-pick'),
 
+      // Full-Screen Search Overlay
+      searchOverlay: document.getElementById('search-overlay'),
+      btnSearchBack: document.getElementById('btn-search-back'),
+      searchOverlayInput: document.getElementById('search-overlay-input'),
+      btnSearchClear: document.getElementById('btn-search-clear'),
+      btnSearchMyGps: document.getElementById('btn-search-my-gps'),
+      btnSearchPickMap: document.getElementById('btn-search-pick-map'),
+      searchResultsArea: document.getElementById('search-results-area'),
+
+      // Full-HK Sync Modal
+      syncModal: document.getElementById('sync-modal'),
+      syncStatusText: document.getElementById('sync-status-text'),
+      syncProgressFill: document.getElementById('sync-progress-fill'),
+      syncProgressPct: document.getElementById('sync-progress-pct'),
+      syncDetailCount: document.getElementById('sync-detail-count'),
+      btnSyncBg: document.getElementById('btn-sync-bg'),
+
+      // Right FABs
       rightFabStack: document.getElementById('right-fab-stack'),
       btnViewMode: document.getElementById('btn-view-mode'),
       viewModeLabel: document.getElementById('view-mode-label'),
@@ -106,6 +136,7 @@ class CyclePilotApp {
       themeIcon: document.getElementById('theme-icon'),
       btnGpsCenter: document.getElementById('btn-gps-center'),
 
+      // Bottom Sheet
       bottomSheet: document.getElementById('bottom-sheet'),
       sheetHandle: document.getElementById('sheet-handle'),
       sheetIdle: document.getElementById('sheet-idle'),
@@ -135,8 +166,12 @@ class CyclePilotApp {
       navWakelockStatus: document.getElementById('nav-wakelock-status'),
       navWaypointProgress: document.getElementById('nav-waypoint-progress'),
 
+      // Settings Modal
       settingsModal: document.getElementById('settings-modal'),
       btnCloseSettings: document.getElementById('btn-close-settings'),
+      settingsLastUpdated: document.getElementById('settings-last-updated'),
+      settingsDataCounts: document.getElementById('settings-data-counts'),
+      btnManualSync: document.getElementById('btn-manual-sync'),
       inputCruiseSpeed: document.getElementById('input-cruise-speed'),
       labelCruiseSpeed: document.getElementById('label-cruise-speed'),
       toggleVoiceSetting: document.getElementById('toggle-voice-setting'),
@@ -154,15 +189,9 @@ class CyclePilotApp {
   _initMap() {
     this.mapEngine = new CycleMapEngine('map', {
       onMapClick: (coords) => this._handleMapClick(coords),
-      onStatusUpdate: (stats) => {
-        const totalTracks = stats.officialTrackCount + stats.sharedCount;
-        if (stats.loading) {
-          this.dom.dataStatusBadge.textContent = `載入真實單車徑中…（已載入 ${totalTracks} 條）`;
-        } else {
-          this.dom.dataStatusBadge.textContent = `已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個單車泊位`;
-        }
-        this.dom.idleLayerStats.textContent = `已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個單車泊位及 ${stats.hazardCount} 個推車提示`;
-      },
+      onMapCenterMove: (coords) => this._handleCenterPinMove(coords),
+      onSyncProgress: (info) => this._handleSyncProgress(info),
+      onStatusUpdate: (stats) => this._handleDataStatusUpdate(stats),
       onQuickAction: async (action, payload) => {
         const name = payload.name || (await reverseGeocodeHK(payload.lat, payload.lng));
         if (action === 'set_dest') {
@@ -195,6 +224,53 @@ class CyclePilotApp {
     this.mapEngine.init();
   }
 
+  _handleSyncProgress(info) {
+    if (!info) return;
+    if (info.visible && !this.state.syncDismissedToBg) {
+      this.dom.syncModal.classList.remove('hidden');
+    }
+    if (typeof info.percent === 'number') {
+      this.dom.syncProgressFill.style.width = `${Math.min(100, Math.max(0, info.percent))}%`;
+      this.dom.syncProgressPct.textContent = `${Math.round(info.percent)}%`;
+    }
+    if (info.status) {
+      this.dom.syncStatusText.textContent = info.status;
+    }
+    if (info.detail) {
+      this.dom.syncDetailCount.textContent = info.detail;
+    }
+    if (info.done) {
+      setTimeout(() => {
+        this.dom.syncModal.classList.add('hidden');
+        this.state.syncDismissedToBg = false;
+      }, 650);
+      this.showToast('✅ 全港單車徑離線圖資已更新完成');
+    } else if (info.visible === false) {
+      this.dom.syncModal.classList.add('hidden');
+    }
+  }
+
+  _handleDataStatusUpdate(stats) {
+    const totalTracks = stats.officialTrackCount + stats.sharedCount;
+    if (stats.loading) {
+      this.dom.dataStatusBadge.textContent = `同步全港單車徑中…（已載入 ${totalTracks} 條）`;
+    } else {
+      this.dom.dataStatusBadge.textContent = `全港 ${totalTracks} 條單車徑 · ${stats.parkingCount} 泊位`;
+    }
+    this.dom.idleLayerStats.textContent = `全港已載入 ${totalTracks} 條真實單車徑、${stats.parkingCount} 個泊位`;
+
+    // Update Settings modal sync metadata
+    this.dom.settingsDataCounts.textContent = `單車徑：${totalTracks} 條 · 單車泊位：${stats.parkingCount} 個 · 推車提示：${stats.hazardCount} 個`;
+    if (stats.lastUpdated) {
+      const d = new Date(stats.lastUpdated);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const daysLeft = Math.max(0, Math.ceil((SEVEN_DAYS_MS - (Date.now() - stats.lastUpdated)) / 86400000));
+      this.dom.settingsLastUpdated.textContent = `上次更新：${ymd}（距下次自動更新還有 ${daysLeft} 天）`;
+    } else {
+      this.dom.settingsLastUpdated.textContent = '上次更新：正在初始化…';
+    }
+  }
+
   _bindEvents() {
     // Collapse / Expand top planning card
     this.dom.btnCollapsePlan.addEventListener('click', () => {
@@ -202,7 +278,22 @@ class CyclePilotApp {
       this.dom.btnCollapsePlan.textContent = collapsed ? '▼' : '▲';
     });
 
-    // Add intermediate waypoint
+    // Quick Manual Full-HK Sync button in header & Settings modal
+    const triggerManualSync = () => {
+      this.dom.settingsModal.classList.add('hidden');
+      this.state.syncDismissedToBg = false;
+      this.mapEngine.syncFullHKCycleData({ force: true });
+    };
+    this.dom.btnQuickSync.addEventListener('click', triggerManualSync);
+    this.dom.btnManualSync.addEventListener('click', triggerManualSync);
+
+    this.dom.btnSyncBg.addEventListener('click', () => {
+      this.state.syncDismissedToBg = true;
+      this.dom.syncModal.classList.add('hidden');
+      this.showToast('已轉至背景下載全港單車徑');
+    });
+
+    // Add intermediate waypoint -> immediately open Full-Screen Search for it!
     this.dom.btnAddWaypoint.addEventListener('click', () => {
       if (this.state.waypoints.length >= 8) {
         this.showToast('最多支援 6 個中途點');
@@ -217,6 +308,7 @@ class CyclePilotApp {
         isGps: false
       });
       this._renderWaypoints();
+      this._openSearchOverlay(insertIdx);
     });
 
     // Swap Start & End
@@ -230,9 +322,7 @@ class CyclePilotApp {
     });
 
     // Calculate Route
-    this.dom.btnCalcRoute.addEventListener('click', () => {
-      this.calculateAndDisplayRoute();
-    });
+    this.dom.btnCalcRoute.addEventListener('click', () => this.calculateAndDisplayRoute());
 
     // 3 Route Modes
     this.dom.modePills.forEach((btn) => {
@@ -244,9 +334,7 @@ class CyclePilotApp {
         btn.classList.add('active');
         btn.setAttribute('aria-checked', 'true');
         this.state.routeMode = btn.dataset.mode;
-        if (this._hasValidEndpoints()) {
-          this.calculateAndDisplayRoute();
-        }
+        if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
       });
     });
 
@@ -269,7 +357,7 @@ class CyclePilotApp {
       });
     });
 
-    // Quick Demo Multi-Waypoint Route (科學園 1W → 海日灣 → 大埔海濱公園)
+    // Quick Demo Multi-Waypoint Route
     this.dom.btnQuickDemoRoute.addEventListener('click', () => {
       this.state.waypoints = [
         { id: this._uid(), name: '香港科學園 1W 大樓', lat: 22.4268, lng: 114.2121, isGps: false },
@@ -280,7 +368,7 @@ class CyclePilotApp {
       this.calculateAndDisplayRoute();
     });
 
-    // Supply POIs Toggle (Toilets, Water, Convenience Stores)
+    // Supply POIs Toggle
     this.dom.btnPoiToggle.addEventListener('click', () => {
       this.state.showSupplyPOIs = !this.state.showSupplyPOIs;
       this.dom.btnPoiToggle.classList.toggle('active', this.state.showSupplyPOIs);
@@ -289,8 +377,54 @@ class CyclePilotApp {
       this.showToast(this.state.showSupplyPOIs ? '已顯示沿途補給（公廁／飲水機／便利店）' : '已隱藏補給設施');
     });
 
-    // Cancel map pick mode
-    this.dom.btnCancelPick.addEventListener('click', () => this._exitMapPickMode());
+    // Full-Screen Search Overlay Controls
+    this.dom.btnSearchBack.addEventListener('click', () => this._closeSearchOverlay());
+    this.dom.btnSearchClear.addEventListener('click', () => {
+      this.dom.searchOverlayInput.value = '';
+      this.dom.btnSearchClear.classList.add('hidden');
+      this.dom.searchOverlayInput.focus();
+      this._renderSearchDefaultLists();
+    });
+
+    this.dom.searchOverlayInput.addEventListener('input', (e) => {
+      const val = e.target.value;
+      this.dom.btnSearchClear.classList.toggle('hidden', val.length === 0);
+      clearTimeout(this.searchDebounceTimer);
+      if (!val.trim()) {
+        this._renderSearchDefaultLists();
+        return;
+      }
+      this.searchDebounceTimer = setTimeout(async () => {
+        const results = await searchHKPlaces(val);
+        this._renderSearchQueryResults(results, val);
+      }, 300);
+    });
+
+    this.dom.btnSearchMyGps.addEventListener('click', () => {
+      const idx = this.state.searchTargetIdx;
+      if (idx === null) return;
+      this.state.waypoints[idx] = {
+        ...this.state.waypoints[idx],
+        name: '我的目前 GPS 位置',
+        lat: this.state.userLocation.lat,
+        lng: this.state.userLocation.lng,
+        isGps: true
+      };
+      this._closeSearchOverlay();
+      this._renderWaypoints();
+      this._requestSingleGps(false);
+      if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
+    });
+
+    this.dom.btnSearchPickMap.addEventListener('click', () => {
+      const idx = this.state.searchTargetIdx;
+      this._closeSearchOverlay();
+      if (idx !== null) this._enterCenterPinMode(idx);
+    });
+
+    // Center Crosshair Pin Controls
+    this.dom.btnCancelPick.addEventListener('click', () => this._exitCenterPinMode());
+    this.dom.btnConfirmPick.addEventListener('click', () => this._confirmCenterPin());
 
     // Right FAB 1: 2D / 3D Toggle
     this.dom.btnViewMode.addEventListener('click', () => {
@@ -326,12 +460,11 @@ class CyclePilotApp {
       this._requestSingleGps(true);
     });
 
-    // Start Live Navigation & Demo Simulation
+    // Navigation & Simulation Controls
     this.dom.btnStartNav.addEventListener('click', () => this.startNavigation({ simulate: false }));
     this.dom.btnSimNav.addEventListener('click', () => this.startNavigation({ simulate: true }));
     this.dom.btnStopNav.addEventListener('click', () => this.stopNavigation());
 
-    // Voice mute/unmute during nav
     this.dom.btnVoiceToggle.addEventListener('click', () => {
       const next = !this.voice.voiceEnabled;
       this.voice.setVoiceEnabled(next);
@@ -356,9 +489,7 @@ class CyclePilotApp {
       this.state.cruiseSpeedKmh = val;
       localStorage.setItem('hkcp_speed', String(val));
       this.dom.labelCruiseSpeed.textContent = `${val} km/h`;
-      if (this.state.activeRoute) {
-        this._refreshRouteDurationWithSpeed();
-      }
+      if (this.state.activeRoute) this._refreshRouteDurationWithSpeed();
     });
 
     this.dom.toggleVoiceSetting.addEventListener('change', (e) => {
@@ -370,13 +501,11 @@ class CyclePilotApp {
       this.voice.setVibrateEnabled(e.target.checked);
     });
 
-    this.dom.btnTestVoice.addEventListener('click', () => {
-      this.voice.testCantonese();
-    });
+    this.dom.btnTestVoice.addEventListener('click', () => this.voice.testCantonese());
 
-    this.dom.btnClearCache.addEventListener('click', () => {
-      clearAllGeoCaches();
-      this.showToast('已清除本地單車路網及搜尋快取');
+    this.dom.btnClearCache.addEventListener('click', async () => {
+      await clearAllGeoCaches();
+      this.showToast('已清除 IndexedDB 及本地快取，下次開啟將重新同步');
     });
   }
 
@@ -391,7 +520,7 @@ class CyclePilotApp {
   }
 
   /* ==========================================================================
-     MULTI-WAYPOINT LIST RENDERING & AUTOCOMPLETE
+     MULTI-WAYPOINT TRIGGER LIST (Tap -> Full-Screen Search Overlay)
      ========================================================================== */
   _renderWaypoints() {
     const container = this.dom.waypointsContainer;
@@ -405,10 +534,10 @@ class CyclePilotApp {
       const badgeCls = isStart ? 'start' : isEnd ? 'end' : 'mid';
       const badgeText = isStart ? '起' : isEnd ? '終' : String(idx);
       const placeholder = isStart
-        ? '輸入起點或使用 GPS'
+        ? '選擇起點或使用 GPS'
         : isEnd
-        ? '輸入香港目的地／屋苑／單車徑'
-        : `輸入中途點 ${idx}（例：海日灣）`;
+        ? '搜尋香港目的地／屋苑／單車徑'
+        : `選擇中途點 ${idx}（例：海日灣）`;
 
       const row = document.createElement('div');
       row.className = 'wp-row';
@@ -416,22 +545,10 @@ class CyclePilotApp {
 
       row.innerHTML = `
         <span class="wp-badge ${badgeCls}">${badgeText}</span>
-        <div class="wp-input-wrap">
-          <input
-            type="text"
-            class="wp-input"
-            value="${this._escapeAttr(wp.name)}"
-            placeholder="${placeholder}"
-            autocomplete="off"
-          />
-          <button
-            type="button"
-            class="wp-pick-btn ${this.state.pickingIndex === idx ? 'picking' : ''}"
-            title="在地圖上選點"
-            aria-label="在地圖上選點"
-          >🎯</button>
-          <ul class="autocomplete-dropdown hidden"></ul>
-        </div>
+        <button type="button" class="wp-trigger-btn" aria-label="${placeholder}">
+          <span class="wp-trigger-text ${wp.name ? '' : 'is-placeholder'}">${this._escapeHtml(wp.name || placeholder)}</span>
+          <span class="wp-trigger-chevron">🔍</span>
+        </button>
         <div class="wp-controls">
           ${
             !isStart && !isEnd
@@ -445,43 +562,8 @@ class CyclePilotApp {
         </div>
       `;
 
-      const input = row.querySelector('.wp-input');
-      const dropdown = row.querySelector('.autocomplete-dropdown');
-      const pickBtn = row.querySelector('.wp-pick-btn');
-
-      // Debounced HK place search
-      input.addEventListener('input', (e) => {
-        const val = e.target.value;
-        wp.name = val;
-        wp.isGps = false;
-        if (!val.trim()) {
-          wp.lat = null;
-          wp.lng = null;
-          dropdown.classList.add('hidden');
-          return;
-        }
-        clearTimeout(this.searchDebounceMap.get(wp.id));
-        const timer = setTimeout(async () => {
-          const results = await searchHKPlaces(val);
-          this._renderAutocomplete(dropdown, results, idx);
-        }, 280);
-        this.searchDebounceMap.set(wp.id, timer);
-      });
-
-      input.addEventListener('focus', async () => {
-        if (wp.isGps) input.select();
-        if (input.value.trim().length >= 1 && !wp.isGps) {
-          const results = await searchHKPlaces(input.value);
-          this._renderAutocomplete(dropdown, results, idx);
-        }
-      });
-
-      input.addEventListener('blur', () => {
-        setTimeout(() => dropdown.classList.add('hidden'), 180);
-      });
-
-      pickBtn.addEventListener('click', () => {
-        this._enterMapPickMode(idx, isStart ? '起點' : isEnd ? '終點' : `中途點 ${idx}`);
+      row.querySelector('.wp-trigger-btn').addEventListener('click', () => {
+        this._openSearchOverlay(idx);
       });
 
       row.querySelector('[data-move="up"]')?.addEventListener('click', () => {
@@ -516,71 +598,231 @@ class CyclePilotApp {
     });
   }
 
-  _renderAutocomplete(dropdown, results, wpIdx) {
-    if (!results || results.length === 0) {
-      dropdown.classList.add('hidden');
-      return;
+  /* ==========================================================================
+     GOOGLE MAPS STYLE FULL-SCREEN SEARCH OVERLAY
+     ========================================================================== */
+  _getRoleLabel(idx) {
+    if (idx === 0) return '起點';
+    if (idx === this.state.waypoints.length - 1) return '終點';
+    return `中途點 ${idx}`;
+  }
+
+  _openSearchOverlay(wpIdx) {
+    this.state.searchTargetIdx = wpIdx;
+    const roleLabel = this._getRoleLabel(wpIdx);
+    const current = this.state.waypoints[wpIdx];
+
+    this.dom.searchOverlayInput.placeholder = `設定${roleLabel} — 搜尋香港地點、屋苑、單車徑…`;
+    this.dom.searchOverlayInput.value = current && !current.isGps ? current.name || '' : '';
+    this.dom.btnSearchClear.classList.toggle('hidden', this.dom.searchOverlayInput.value.length === 0);
+
+    this.dom.searchOverlay.classList.remove('hidden');
+    if (this.dom.searchOverlayInput.value.trim()) {
+      searchHKPlaces(this.dom.searchOverlayInput.value).then((res) =>
+        this._renderSearchQueryResults(res, this.dom.searchOverlayInput.value)
+      );
+    } else {
+      this._renderSearchDefaultLists();
     }
-    dropdown.innerHTML = '';
-    results.forEach((item) => {
-      const li = document.createElement('li');
-      li.className = 'autocomplete-item';
-      li.innerHTML = `<span class="ac-title">${this._escapeHtml(item.name)}</span><span class="ac-sub">${this._escapeHtml(item.sub)}</span>`;
-      li.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        this.state.waypoints[wpIdx] = {
-          ...this.state.waypoints[wpIdx],
-          name: item.name,
-          lat: item.lat,
-          lng: item.lng,
-          isGps: false
-        };
-        dropdown.classList.add('hidden');
-        this._renderWaypoints();
-        if (this._hasValidEndpoints()) {
-          this.calculateAndDisplayRoute();
-        }
-      });
-      dropdown.appendChild(li);
+
+    setTimeout(() => this.dom.searchOverlayInput.focus(), 60);
+  }
+
+  _closeSearchOverlay() {
+    this.dom.searchOverlay.classList.add('hidden');
+    this.dom.searchOverlayInput.blur();
+  }
+
+  _getRecentSearches() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(RECENT_SEARCH_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  _saveRecentSearch(place) {
+    if (!place || !place.name || !Number.isFinite(place.lat)) return;
+    const list = this._getRecentSearches().filter((item) => item.name !== place.name);
+    list.unshift({
+      name: place.name,
+      sub: place.sub || '香港',
+      lat: place.lat,
+      lng: place.lng,
+      category: place.category || 'landmark'
     });
-    dropdown.classList.remove('hidden');
+    try {
+      localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(list.slice(0, 8)));
+    } catch (_) {
+      // Ignore
+    }
   }
 
-  _enterMapPickMode(idx, label) {
-    this.state.pickingIndex = idx;
-    this.dom.mapPickText.textContent = `請在地圖上點選「${label}」位置`;
-    this.dom.mapPickBanner.classList.remove('hidden');
-    this.dom.planningPanel.classList.add('collapsed');
-    this.dom.btnCollapsePlan.textContent = '▼';
+  _renderSearchDefaultLists() {
+    const area = this.dom.searchResultsArea;
+    area.innerHTML = '';
+
+    // 1. Recent Searches
+    const recents = this._getRecentSearches();
+    if (recents.length > 0) {
+      const secHeader = document.createElement('div');
+      secHeader.className = 'search-section-header';
+      secHeader.innerHTML = `
+        <span>🕒 近期搜尋紀錄</span>
+        <button type="button" class="search-clear-history-btn">清除紀錄</button>
+      `;
+      secHeader.querySelector('.search-clear-history-btn').addEventListener('click', () => {
+        localStorage.removeItem(RECENT_SEARCH_KEY);
+        this._renderSearchDefaultLists();
+      });
+      area.appendChild(secHeader);
+      area.appendChild(this._buildPlaceListElement(recents, true));
+    }
+
+    // 2. Popular HK Cycling Hotspots
+    const hotHeader = document.createElement('div');
+    hotHeader.className = 'search-section-header';
+    hotHeader.innerHTML = '<span>⭐ 常用香港單車熱點與屋苑</span>';
+    area.appendChild(hotHeader);
+    area.appendChild(this._buildPlaceListElement(HK_PRESET_PLACES, false));
   }
 
-  _exitMapPickMode() {
-    this.state.pickingIndex = null;
-    this.dom.mapPickBanner.classList.add('hidden');
-    this.dom.planningPanel.classList.remove('collapsed');
-    this.dom.btnCollapsePlan.textContent = '▲';
-  }
+  _renderSearchQueryResults(results, query) {
+    const area = this.dom.searchResultsArea;
+    area.innerHTML = '';
 
-  async _handleMapClick({ lat, lng }) {
-    if (this.state.isNavigating) return;
-
-    if (this.state.pickingIndex !== null) {
-      const idx = this.state.pickingIndex;
-      this._exitMapPickMode();
-      const name = await reverseGeocodeHK(lat, lng);
-      this.state.waypoints[idx] = {
-        ...this.state.waypoints[idx],
-        name,
-        lat,
-        lng,
-        isGps: false
-      };
-      this._renderWaypoints();
-      this.showToast(`已選定：${name}`);
-      if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
+    if (!results || results.length === 0) {
+      area.innerHTML = `<div class="search-empty-state">找不到「${this._escapeHtml(query)}」的香港地點，請嘗試其他關鍵字或使用「在地圖上點選」。</div>`;
       return;
     }
 
+    const header = document.createElement('div');
+    header.className = 'search-section-header';
+    header.innerHTML = `<span>🔍 香港搜尋建議（${results.length}）</span>`;
+    area.appendChild(header);
+    area.appendChild(this._buildPlaceListElement(results, false));
+  }
+
+  _buildPlaceListElement(items, isRecent) {
+    const ul = document.createElement('ul');
+    ul.className = 'search-list';
+
+    items.forEach((item) => {
+      const iconEmoji = isRecent
+        ? '🕒'
+        : item.category === 'cycle'
+        ? '🚲'
+        : item.category === 'estate'
+        ? '🏢'
+        : '📍';
+      const iconCls = isRecent ? 'cat-recent' : item.category === 'estate' ? 'cat-estate' : '';
+
+      const li = document.createElement('li');
+      li.className = 'search-list-item';
+      li.innerHTML = `
+        <div class="sli-icon ${iconCls}">${iconEmoji}</div>
+        <div class="sli-body">
+          <div class="sli-title">${this._escapeHtml(item.name)}</div>
+          <div class="sli-sub">${this._escapeHtml(item.sub || '香港')}</div>
+        </div>
+      `;
+      li.addEventListener('click', () => this._selectSearchPlace(item));
+      ul.appendChild(li);
+    });
+
+    return ul;
+  }
+
+  _selectSearchPlace(place) {
+    const idx = this.state.searchTargetIdx;
+    if (idx === null) return;
+
+    this.state.waypoints[idx] = {
+      ...this.state.waypoints[idx],
+      name: place.name,
+      lat: place.lat,
+      lng: place.lng,
+      isGps: false
+    };
+    this._saveRecentSearch(place);
+    this._closeSearchOverlay();
+    this._renderWaypoints();
+
+    if (this._hasValidEndpoints()) {
+      this.calculateAndDisplayRoute();
+    } else {
+      this.mapEngine.flyTo(place.lat, place.lng, 15.5);
+    }
+  }
+
+  /* ==========================================================================
+     CENTER CROSSHAIR PIN MODE (Drag Map -> Confirm Exact Location)
+     ========================================================================== */
+  _enterCenterPinMode(wpIdx) {
+    this.state.pickingIndex = wpIdx;
+    this.dom.pinBarRole.textContent = `設定${this._getRoleLabel(wpIdx)}`;
+    this.dom.centerPinOverlay.classList.remove('hidden');
+    this.dom.centerPinBar.classList.remove('hidden');
+
+    // Temporarily hide main overlays for unobstructed map aiming
+    this.dom.planningPanel.classList.add('hidden');
+    this.dom.bottomSheet.classList.add('hidden');
+
+    const center = this.mapEngine.map?.getCenter();
+    if (center) {
+      this._handleCenterPinMove({ lat: center.lat, lng: center.lng });
+    }
+  }
+
+  _exitCenterPinMode() {
+    this.state.pickingIndex = null;
+    this.dom.centerPinOverlay.classList.add('hidden');
+    this.dom.centerPinBar.classList.add('hidden');
+    this.dom.planningPanel.classList.remove('hidden');
+    this.dom.bottomSheet.classList.remove('hidden');
+  }
+
+  _handleCenterPinMove({ lat, lng }) {
+    if (this.state.pickingIndex === null) return;
+    this.state.pickedCenterCoords = { lat, lng };
+    this.dom.pinBarAddress.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}（解析地址中…）`;
+
+    clearTimeout(this.pinReverseTimer);
+    this.pinReverseTimer = setTimeout(async () => {
+      const name = await reverseGeocodeHK(lat, lng);
+      if (this.state.pickingIndex !== null) {
+        this.state.pickedCenterName = name;
+        this.dom.pinBarAddress.textContent = name;
+      }
+    }, 350);
+  }
+
+  _confirmCenterPin() {
+    const idx = this.state.pickingIndex;
+    const coords = this.state.pickedCenterCoords;
+    if (idx === null || !coords) {
+      this._exitCenterPinMode();
+      return;
+    }
+
+    const name = this.state.pickedCenterName || `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
+    this.state.waypoints[idx] = {
+      ...this.state.waypoints[idx],
+      name,
+      lat: coords.lat,
+      lng: coords.lng,
+      isGps: false
+    };
+    this._saveRecentSearch({ name, sub: '地圖選點', lat: coords.lat, lng: coords.lng, category: 'landmark' });
+    this._exitCenterPinMode();
+    this._renderWaypoints();
+    this.showToast(`已選定：${name}`);
+    if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
+  }
+
+  _handleMapClick({ lat, lng }) {
+    if (this.state.isNavigating || this.state.pickingIndex !== null) return;
     this.mapEngine.showMapClickPopup(lat, lng);
   }
 
@@ -653,7 +895,6 @@ class CyclePilotApp {
     this.dom.previewElevation.textContent = `+${route.elevationGainM} m`;
     this.dom.previewSpeed.textContent = `${route.effectiveSpeedKmh} km/h`;
 
-    // Segment distance pills
     this.dom.segmentPills.innerHTML = route.legSummaries
       .map(
         (leg) =>
@@ -661,7 +902,6 @@ class CyclePilotApp {
       )
       .join('');
 
-    // Turn-by-turn steps list
     this.dom.stepsCountBadge.textContent = `${route.steps.length} 步`;
     this.dom.stepsList.innerHTML = route.steps
       .map(
@@ -694,11 +934,9 @@ class CyclePilotApp {
     this.state.announcedSteps = new Set();
     this.state.announcedHazards = new Set();
 
-    // Switch Top Bar to Turn-by-Turn Nav Banner
     this.dom.planningPanel.classList.add('hidden');
     this.dom.navBanner.classList.remove('hidden');
 
-    // Switch Bottom Sheet to Compact Speedometer Bar
     this.dom.sheetIdle.classList.add('hidden');
     this.dom.sheetPreview.classList.add('hidden');
     this.dom.sheetNavigating.classList.remove('hidden');
@@ -706,12 +944,10 @@ class CyclePilotApp {
     this.dom.simModeTag.classList.toggle('hidden', !simulate);
     this._setSheetState('collapsed');
 
-    // Enable 3D heading-up view automatically
     this.state.is3D = true;
     this.dom.btnViewMode.classList.add('active');
     this.dom.viewModeLabel.textContent = '3D';
 
-    // Screen Wake Lock
     const wakeOk = await this.voice.requestWakeLock();
     this.dom.navWakelockStatus.textContent = wakeOk ? '🔆 螢幕常亮保護中' : 'ℹ️ 瀏覽器未支援常亮鎖';
 
@@ -742,7 +978,6 @@ class CyclePilotApp {
 
     this.voice.releaseWakeLock();
 
-    // Restore Planning UI
     this.dom.navBanner.classList.add('hidden');
     this.dom.navHazardAlert.classList.add('hidden');
     this.dom.planningPanel.classList.remove('hidden');
@@ -768,7 +1003,6 @@ class CyclePilotApp {
 
   _startSimulationLoop(route) {
     const coords = route.coordinates;
-    // Build cumulative distance array for smooth interpolation
     const cumDist = [0];
     for (let i = 1; i < coords.length; i++) {
       cumDist.push(
@@ -777,7 +1011,7 @@ class CyclePilotApp {
     }
     const totalMeters = cumDist[cumDist.length - 1];
     const simSpeedKmh = Math.max(18, this.state.cruiseSpeedKmh + 4);
-    const metersPerTick = (simSpeedKmh * 1000) / 3600 * 0.5; // 500ms tick
+    const metersPerTick = ((simSpeedKmh * 1000) / 3600) * 0.5;
 
     let traveled = 0;
 
@@ -786,7 +1020,6 @@ class CyclePilotApp {
 
       traveled = Math.min(totalMeters, traveled + metersPerTick);
 
-      // Find current segment along polyline
       let segIdx = 0;
       while (segIdx < cumDist.length - 2 && cumDist[segIdx + 1] < traveled) {
         segIdx++;
@@ -835,14 +1068,12 @@ class CyclePilotApp {
     this.mapEngine.updateUserLocation(lat, lng, heading, true);
     const projectedRemDist = this.mapEngine.updateRouteProgress(lat, lng);
 
-    // Advance step index when passing maneuver location
     const steps = route.steps;
     let idx = this.state.currentStepIdx;
     if (idx < steps.length - 1) {
       const nextStep = steps[idx + 1];
       const distToNext = haversineMeters(lat, lng, nextStep.location.lat, nextStep.location.lng);
 
-      // Voice prompt within 50m of upcoming turn / waypoint
       if (distToNext <= 55 && !this.state.announcedSteps.has(idx + 1)) {
         this.state.announcedSteps.add(idx + 1);
         const spokenDist = distToNext < 20 ? '前方' : `前方 ${Math.round(distToNext / 10) * 10} 米`;
@@ -864,7 +1095,6 @@ class CyclePilotApp {
 
     this._updateNavBanner(activeStep, afterStep !== activeStep ? afterStep : null, distToActive);
 
-    // Check nearby dismount zone / ramp hazard
     const hazard = this.mapEngine.findNearestHazard(lat, lng, 50);
     if (hazard) {
       this.dom.navHazardAlert.classList.remove('hidden');
@@ -881,7 +1111,6 @@ class CyclePilotApp {
       this.dom.navHazardAlert.classList.add('hidden');
     }
 
-    // Update Speedometer & ETA HUD
     const endPt = route.waypoints[route.waypoints.length - 1];
     const remDist =
       remainingMeters !== null
@@ -930,7 +1159,6 @@ class CyclePilotApp {
         };
         this.mapEngine.updateUserLocation(lat, lng, heading || 0, false);
 
-        // Update Start waypoint if still set to GPS
         if (this.state.waypoints[0]?.isGps) {
           this.state.waypoints[0].lat = lat;
           this.state.waypoints[0].lng = lng;
@@ -973,7 +1201,7 @@ class CyclePilotApp {
   }
 
   /* ==========================================================================
-     DRAGGABLE 3-STATE BOTTOM SHEET (Collapsed / Half / Full)
+     DRAGGABLE 3-STATE BOTTOM SHEET
      ========================================================================== */
   _initBottomSheetDrag() {
     const sheet = this.dom.bottomSheet;
@@ -1031,7 +1259,6 @@ class CyclePilotApp {
     handle.addEventListener('pointerup', () => onEnd());
     handle.addEventListener('pointercancel', () => onEnd());
 
-    // Tap on handle cycles collapsed -> half -> full -> collapsed
     handle.addEventListener('dblclick', () => {
       const next =
         this.state.sheetState === 'collapsed'
@@ -1049,7 +1276,6 @@ class CyclePilotApp {
     sheet.classList.remove('state-collapsed', 'state-half', 'state-full');
     sheet.classList.add(`state-${nextState}`);
 
-    // Keep right FAB stack clear of bottom sheet
     if (nextState === 'collapsed') {
       this.dom.rightFabStack.style.bottom = sheet.classList.contains('nav-compact')
         ? 'calc(132px + env(safe-area-inset-bottom))'
@@ -1062,9 +1288,7 @@ class CyclePilotApp {
   }
 
   /* ==========================================================================
-     URL DEEP LINK PARSER (HK Walker Copilot Interop)
-     Supports: ?dest_lat=...&dest_lng=...&dest_name=...&autostart=1
-     Also supports: &waypoints=lat,lng,name|lat,lng,name&mode=delivery_fast
+     URL DEEP LINK PARSER
      ========================================================================== */
   async _parseUrlDeepLinks() {
     const params = new URLSearchParams(window.location.search);
@@ -1104,7 +1328,10 @@ class CyclePilotApp {
       const mids = rawWaypoints
         .split('|')
         .map((seg) => seg.split(','))
-        .filter((parts) => parts.length >= 2 && Number.isFinite(parseFloat(parts[0])) && Number.isFinite(parseFloat(parts[1])))
+        .filter(
+          (parts) =>
+            parts.length >= 2 && Number.isFinite(parseFloat(parts[0])) && Number.isFinite(parseFloat(parts[1]))
+        )
         .map((parts, idx) => ({
           id: this._uid(),
           name: parts[2] ? decodeURIComponent(parts[2]) : `中途點 ${idx + 1}`,
@@ -1132,7 +1359,6 @@ class CyclePilotApp {
 
     if (hasDeepLink) {
       this._renderWaypoints();
-      // Wait briefly for map layers to initialize before plotting
       setTimeout(async () => {
         const route = await this.calculateAndDisplayRoute();
         if (route && autoStart) {
@@ -1169,10 +1395,6 @@ class CyclePilotApp {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-  }
-
-  _escapeAttr(str) {
-    return this._escapeHtml(str).replace(/"/g, '&quot;');
   }
 }
 

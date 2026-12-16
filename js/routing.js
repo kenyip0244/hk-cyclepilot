@@ -6,23 +6,26 @@
  */
 
 export const HK_PRESET_PLACES = [
-  { name: '香港科學園 1W 大樓', sub: '白石角科技大道西 1 號', lat: 22.4268, lng: 114.2121 },
-  { name: '香港科學園', sub: '沙田白石角', lat: 22.4264, lng: 114.2108 },
-  { name: '海日灣 (Centra Horizon)', sub: '白石角科進路 18 號', lat: 22.4316, lng: 114.2016 },
-  { name: '雲滙 (St Martin)', sub: '白石角科進路 12 號', lat: 22.4302, lng: 114.2028 },
-  { name: '嘉熙 (Solaria)', sub: '白石角科進路 16 號', lat: 22.4310, lng: 114.2021 },
-  { name: '逸瓏灣 (Mayfair by the Sea)', sub: '白石角科進路 23 號', lat: 22.4335, lng: 114.2005 },
-  { name: '白石角海濱長廊', sub: '吐露港單車徑', lat: 22.4328, lng: 114.2022 },
-  { name: '港鐵大學站', sub: '馬料水澤祥街', lat: 22.4134, lng: 114.2102 },
-  { name: '大埔海濱公園', sub: '大埔大發街', lat: 22.4508, lng: 114.1795 },
-  { name: '沙田公園', sub: '沙田源禾路 2 號', lat: 22.3806, lng: 114.1897 },
-  { name: '大圍單車公園', sub: '大圍村南道', lat: 22.3733, lng: 114.1788 },
-  { name: '馬鞍山海濱長廊', sub: '馬鞍山鞍駿街', lat: 22.4256, lng: 114.2298 },
-  { name: '荃灣海濱公園', sub: '荃灣怡康街 2A 號', lat: 22.3652, lng: 114.1116 },
-  { name: '將軍澳海濱公園', sub: '將軍澳唐俊街', lat: 22.3042, lng: 114.2597 },
-  { name: '屯門碼頭單車徑', sub: '屯門湖翠路', lat: 22.3728, lng: 113.9665 },
-  { name: '元朗南生圍渡頭', sub: '元朗山貝路', lat: 22.4581, lng: 114.0369 },
-  { name: '西九文化區海濱單車徑', sub: '尖沙咀西九龍', lat: 22.3007, lng: 114.1563 }
+  { name: '香港科學園 1W 大樓', sub: '沙田白石角科技大道西 1 號', lat: 22.4268, lng: 114.2121, category: 'landmark' },
+  { name: '香港科學園 8W 大樓', sub: '沙田白石角科技大道西 8 號', lat: 22.4275, lng: 114.2098, category: 'landmark' },
+  { name: '香港科學園 12E 大樓', sub: '沙田白石角科技大道東 12 號', lat: 22.4261, lng: 114.2136, category: 'landmark' },
+  { name: '香港科學園', sub: '沙田白石角 · 吐露港單車徑', lat: 22.4264, lng: 114.2108, category: 'cycle' },
+  { name: '海日灣 (Centra Horizon)', sub: '大埔白石角科進路 18 號', lat: 22.4316, lng: 114.2016, category: 'estate' },
+  { name: '逸瓏灣 (Mayfair by the Sea)', sub: '大埔白石角科進路 23 號', lat: 22.4335, lng: 114.2005, category: 'estate' },
+  { name: '嘉熙 (Solaria)', sub: '大埔白石角科進路 16 號', lat: 22.4310, lng: 114.2021, category: 'estate' },
+  { name: '朗濤 (Ontolo)', sub: '大埔白石角科研路 7 號', lat: 22.4296, lng: 114.2044, category: 'estate' },
+  { name: '雲滙 (St Martin)', sub: '大埔白石角科進路 12 號', lat: 22.4302, lng: 114.2028, category: 'estate' },
+  { name: '白石角海濱長廊', sub: '吐露港單車徑海濱段', lat: 22.4328, lng: 114.2022, category: 'cycle' },
+  { name: '港鐵大學站', sub: '沙田馬料水澤祥街', lat: 22.4134, lng: 114.2102, category: 'landmark' },
+  { name: '大埔海濱公園', sub: '大埔大發街 · 吐露港單車徑終點熱點', lat: 22.4508, lng: 114.1795, category: 'cycle' },
+  { name: '沙田公園', sub: '沙田源禾路 2 號 · 城門河單車徑', lat: 22.3806, lng: 114.1897, category: 'cycle' },
+  { name: '大圍單車公園', sub: '沙田大圍村南道', lat: 22.3733, lng: 114.1788, category: 'cycle' },
+  { name: '馬鞍山海濱長廊', sub: '沙田馬鞍山鞍駿街', lat: 22.4256, lng: 114.2298, category: 'cycle' },
+  { name: '荃灣海濱公園', sub: '荃灣怡康街 2A 號 · 荃灣海濱單車徑', lat: 22.3652, lng: 114.1116, category: 'cycle' },
+  { name: '將軍澳海濱公園', sub: '西貢將軍澳唐俊街 · 跨灣單車徑', lat: 22.3042, lng: 114.2597, category: 'cycle' },
+  { name: '屯門碼頭單車徑', sub: '屯門湖翠路海濱', lat: 22.3728, lng: 113.9665, category: 'cycle' },
+  { name: '元朗南生圍渡頭', sub: '元朗山貝路', lat: 22.4581, lng: 114.0369, category: 'cycle' },
+  { name: '西九文化區海濱單車徑', sub: '油尖旺西九龍海濱長廊', lat: 22.3007, lng: 114.1563, category: 'cycle' }
 ];
 
 const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v1';
@@ -112,11 +115,17 @@ export async function searchHKPlaces(query) {
       const displayParts = (item.display_name || '').split(',').map((s) => s.trim());
       const title = item.name || displayParts[0] || q;
       const sub = displayParts.slice(1, 4).join(' · ') || '香港';
+      const isCycle = /單車|海濱|長廊|cycle|promenade|park/i.test(title) || item.type === 'cycleway';
+      const isEstate =
+        /灣|苑|邨|閣|居|臺|中心|廣場|豪庭|軒|翠|estate|apartments|residential/i.test(title) ||
+        item.class === 'building' ||
+        item.type === 'residential';
       return {
         name: title,
         sub,
         lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon)
+        lng: parseFloat(item.lon),
+        category: isCycle ? 'cycle' : isEstate ? 'estate' : 'landmark'
       };
     });
 

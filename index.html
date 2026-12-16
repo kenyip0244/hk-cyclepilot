@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CyclePilot" />
-  <meta name="description" content="HK CyclePilot 香港單車徑導航 — 整合運輸署官方單車徑、單車泊位、OSM 推車位與共用通道、多中途點規劃與粵語語音 3D 導航。" />
+  <meta name="description" content="HK CyclePilot 香港單車徑導航 — 全港單車徑離線預載、Google Maps 級全屏搜尋、多中途點規劃與粵語語音 3D 導航。" />
   <title>HK CyclePilot 香港單車徑導航</title>
 
   <link rel="manifest" href="./manifest.json" />
@@ -23,13 +23,26 @@
     <!-- Fullscreen 3D Interactive Map -->
     <main id="map" class="map-canvas" aria-label="香港單車徑互動地圖"></main>
 
-    <!-- Map Pick Banner (when picking a waypoint on map) -->
-    <div id="map-pick-banner" class="map-pick-banner hidden" role="status">
-      <div class="map-pick-info">
-        <span class="pulse-dot"></span>
-        <span id="map-pick-text">請在地圖上點選位置</span>
+    <!-- =========================================================
+         CENTER CROSSHAIR PIN MODE (Pick Location on Map)
+         ========================================================= -->
+    <div id="center-pin-overlay" class="center-pin-overlay hidden" aria-hidden="true">
+      <div class="center-pin-head">
+        <span class="center-pin-icon">📍</span>
       </div>
-      <button id="btn-cancel-pick" class="btn-chip-danger" type="button">取消</button>
+      <div class="center-pin-shadow"></div>
+    </div>
+
+    <div id="center-pin-bar" class="glass-card center-pin-bar hidden" role="dialog" aria-label="在地圖上選點確認">
+      <div class="pin-bar-top">
+        <span class="pin-bar-badge" id="pin-bar-role">設定地點</span>
+        <span class="pin-bar-hint">拖動地圖將準星對準入口或位置</span>
+      </div>
+      <div class="pin-bar-address" id="pin-bar-address">正在解析地址…</div>
+      <div class="pin-bar-actions">
+        <button id="btn-cancel-pick" class="btn-subtle" type="button">取消</button>
+        <button id="btn-confirm-pick" class="btn-primary-sm" type="button">✓ 確認此位置</button>
+      </div>
     </div>
 
     <!-- =========================================================
@@ -43,22 +56,23 @@
             <span class="brand-logo" aria-hidden="true">🚲</span>
             <div class="brand-titles">
               <h1 class="brand-name">HK CyclePilot</h1>
-              <span class="brand-sub" id="data-status-badge">載入香港單車路網…</span>
+              <span class="brand-sub" id="data-status-badge">檢查全港離線單車路網…</span>
             </div>
           </div>
           <div class="header-actions">
+            <button id="btn-quick-sync" class="icon-btn-sm" type="button" title="手動更新全港單車徑圖資" aria-label="手動更新全港單車徑圖資">🔄</button>
             <button id="btn-poi-toggle" class="icon-pill-btn" type="button" title="顯示沿途補給（公廁／飲水機／便利店）" aria-pressed="false">
               <span>💧</span>
               <span class="pill-label">補給</span>
             </button>
-            <button id="btn-settings" class="icon-btn-sm" type="button" title="導航設定" aria-label="導航設定">⚙️</button>
+            <button id="btn-settings" class="icon-btn-sm" type="button" title="導航與圖資設定" aria-label="導航與圖資設定">⚙️</button>
             <button id="btn-collapse-plan" class="icon-btn-sm" type="button" title="收合／展開規劃面板" aria-label="收合或展開規劃面板">▲</button>
           </div>
         </div>
 
         <!-- Collapsible Body -->
         <div id="planning-body" class="planning-body">
-          <!-- Multi-Waypoint List -->
+          <!-- Multi-Waypoint Trigger Buttons (Tap to open Full-Screen Search) -->
           <div id="waypoints-container" class="waypoints-list" role="list" aria-label="起點、中途點與終點清單"></div>
 
           <!-- Waypoint Actions & Route Mode -->
@@ -168,12 +182,12 @@
           </div>
           <div class="idle-tips-grid">
             <div class="tip-card">
-              <strong>長按／點擊地圖</strong>
-              <span>可直接設為終點或新增中途點</span>
+              <strong>全屏地點搜尋</strong>
+              <span>點擊起終點欄位即可搜尋香港屋苑與地標</span>
             </div>
             <div class="tip-card">
-              <strong>單車泊位與推車位</strong>
-              <span>點擊藍色 P 或琥珀標記查看詳情</span>
+              <strong>7 日全港離線快取</strong>
+              <span>全港單車徑一次載入，拖動地圖零延遲</span>
             </div>
           </div>
         </div>
@@ -188,7 +202,6 @@
             <span class="mode-badge" id="preview-mode-badge">🛤️ 純單車徑</span>
           </div>
 
-          <!-- Stats Metrics Strip -->
           <div class="metrics-strip">
             <div class="metric-chip">
               <span class="metric-label">單車徑覆蓋</span>
@@ -204,20 +217,13 @@
             </div>
           </div>
 
-          <!-- Segment Distances -->
           <div id="segment-pills" class="segment-pills"></div>
 
-          <!-- Primary CTA Buttons -->
           <div class="cta-row">
-            <button id="btn-start-nav" class="btn-start-nav" type="button">
-              ▶ 開始語音導航
-            </button>
-            <button id="btn-sim-nav" class="btn-sim-nav" type="button" title="室內模擬沿線騎行測試">
-              🎮 模擬導航
-            </button>
+            <button id="btn-start-nav" class="btn-start-nav" type="button">▶ 開始語音導航</button>
+            <button id="btn-sim-nav" class="btn-sim-nav" type="button" title="室內模擬沿線騎行測試">🎮 模擬導航</button>
           </div>
 
-          <!-- Full Turn-by-Turn Steps List (Visible in Half / Full) -->
           <div class="steps-section">
             <div class="steps-header">
               <h3>分段路線指引</h3>
@@ -248,7 +254,6 @@
             </div>
             <button id="btn-stop-nav" class="btn-stop-nav" type="button">結束導航</button>
           </div>
-          <!-- Expanded Navigation Info (visible if user drags sheet up during nav) -->
           <div class="nav-extra-panel">
             <div class="nav-extra-row">
               <span id="nav-wakelock-status">🔆 螢幕常亮保護中</span>
@@ -259,14 +264,80 @@
       </div>
     </section>
 
-    <!-- Settings Modal -->
+    <!-- =========================================================
+         GOOGLE MAPS STYLE FULL-SCREEN SEARCH OVERLAY
+         ========================================================= -->
+    <section id="search-overlay" class="search-overlay hidden" role="dialog" aria-modal="true" aria-label="全屏搜尋香港地點">
+      <div class="search-overlay-header">
+        <button id="btn-search-back" class="search-back-btn" type="button" aria-label="返回地圖">←</button>
+        <div class="search-input-box">
+          <input
+            id="search-overlay-input"
+            type="search"
+            class="search-overlay-input"
+            placeholder="搜尋香港地點、屋苑、單車徑…"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+          <button id="btn-search-clear" class="search-clear-btn hidden" type="button" aria-label="清除輸入">×</button>
+        </div>
+      </div>
+
+      <!-- Fixed Quick Actions (My GPS + Pick on Map) -->
+      <div class="search-quick-actions">
+        <button id="btn-search-my-gps" class="search-action-btn" type="button">
+          <span class="sa-icon">📍</span>
+          <span class="sa-text">我的目前位置</span>
+        </button>
+        <button id="btn-search-pick-map" class="search-action-btn" type="button">
+          <span class="sa-icon">🗺️</span>
+          <span class="sa-text">在地圖上點選</span>
+        </button>
+      </div>
+
+      <!-- Scrollable Results / Recent / Hotspots -->
+      <div id="search-results-area" class="search-results-area"></div>
+    </section>
+
+    <!-- =========================================================
+         FULL-HK CYCLEWAY SYNC PROGRESS MODAL (IndexedDB 7-Day Cache)
+         ========================================================= -->
+    <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+      <div class="glass-card sync-card">
+        <div class="sync-icon-wrap">🗺️</div>
+        <h2 id="sync-modal-title" class="sync-title">正在同步全港單車徑圖資</h2>
+        <p id="sync-status-text" class="sync-status-text">正在連線香港單車路網數據庫…</p>
+        <div class="progress-track">
+          <div id="sync-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="sync-meta-row">
+          <span id="sync-progress-pct" class="sync-pct">0%</span>
+          <span id="sync-detail-count" class="sync-detail">IndexedDB 7 日離線快取</span>
+        </div>
+        <button id="btn-sync-bg" class="btn-subtle sync-bg-btn" type="button">背景繼續下載並先進入地圖</button>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         SETTINGS & DATA SYNC MODAL
+         ========================================================= -->
     <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="glass-card modal-card">
         <div class="modal-header">
-          <h2 id="settings-title">⚙️ 騎行與導航設定</h2>
+          <h2 id="settings-title">⚙️ 騎行與圖資設定</h2>
           <button id="btn-close-settings" class="icon-btn-sm" type="button" aria-label="關閉設定">✕</button>
         </div>
         <div class="modal-body">
+          <!-- Full-HK Data Sync Status Card -->
+          <div class="sync-info-box">
+            <div class="sync-info-header">
+              <strong>🗺️ 全港單車徑離線圖資（IndexedDB）</strong>
+            </div>
+            <p class="setting-desc" id="settings-last-updated">上次更新：尚未下載</p>
+            <p class="setting-desc" id="settings-data-counts">單車徑：0 條 · 泊位：0 個</p>
+            <button id="btn-manual-sync" class="btn-primary-sm sync-now-btn" type="button">🔄 立即手動更新單車徑圖資</button>
+          </div>
+
           <div class="setting-item">
             <div class="setting-label-row">
               <label for="input-cruise-speed">預設巡航時速（計算預計時間）</label>
@@ -298,7 +369,7 @@
 
           <div class="setting-actions">
             <button id="btn-test-voice" class="btn-outline-emerald" type="button">🔊 測試粵語播報</button>
-            <button id="btn-clear-cache" class="btn-subtle" type="button">🗑️ 清除路網快取</button>
+            <button id="btn-clear-cache" class="btn-subtle" type="button">🗑️ 清除離線快取</button>
           </div>
         </div>
       </div>

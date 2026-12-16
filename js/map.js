@@ -53,24 +53,103 @@ function readCache(key) {
   }
 }
 
-function writeCache(key, data) {
+const IDB_NAME = 'hk_cyclepilot_db';
+const IDB_VERSION = 1;
+const IDB_STORE = 'cycle_data';
+const IDB_KEY = 'full_hk_v1';
+export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+const HK_REGIONS = [
+  {
+    name: '新界東（沙田／科學園／大埔／馬鞍山／將軍澳）',
+    bbox: '22.2800,114.1300,22.5600,114.4400',
+    startPct: 18,
+    endPct: 48
+  },
+  {
+    name: '新界西（荃灣／屯門／元朗／天水圍／大嶼山）',
+    bbox: '22.2200,113.8200,22.5400,114.1300',
+    startPct: 48,
+    endPct: 72
+  },
+  {
+    name: '九龍及港島（西九／啟德／中環海濱／東區）',
+    bbox: '22.1500,114.0800,22.3500,114.2800',
+    startPct: 72,
+    endPct: 86
+  }
+];
+
+function openCycleDB() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbGetFullHK() {
   try {
-    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ ts: Date.now(), data }));
-  } catch (_) {
-    // Ignore storage quota errors
+    const db = await openCycleDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('[IDB] Read failed:', err.message);
+    return null;
   }
 }
 
-export function clearAllGeoCaches() {
+async function idbSaveFullHK(payload) {
+  try {
+    const db = await openCycleDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(payload, IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return true;
+  } catch (err) {
+    console.warn('[IDB] Write failed:', err.message);
+    return false;
+  }
+}
+
+export async function clearAllGeoCaches() {
   try {
     const toRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith(CACHE_PREFIX) || k.startsWith('hkcp_nominatim'))) {
+      if (k && (k.startsWith('hkcp_geo_cache') || k.startsWith('hkcp_nominatim'))) {
         toRemove.push(k);
       }
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
+  } catch (_) {
+    // Ignore
+  }
+  try {
+    const db = await openCycleDB();
+    await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch (_) {
     // Ignore
   }
@@ -130,9 +209,8 @@ export class CycleMapEngine {
     this.gpsMarker = null;
     this.activePopup = null;
 
-    this.overpassTimer = null;
-    this.loadedGrids = new Set();
-    this.isFetchingOverpass = false;
+    this.isSyncing = false;
+    this.lastUpdated = null;
     this.preferredMirrorIdx = 0;
     this._interactionsBound = false;
   }
@@ -165,12 +243,15 @@ export class CycleMapEngine {
     });
 
     this.map.on('load', () => {
-      this.loadOfficialHKData();
-      this.scheduleOverpassFetch(200);
+      this.syncFullHKCycleData({ force: false });
     });
 
+    // Lightweight center-move callback only for Center Crosshair Map-Pick mode (NO Overpass fetch on pan!)
     this.map.on('moveend', () => {
-      this.scheduleOverpassFetch(800);
+      if (this.callbacks.onMapCenterMove) {
+        const c = this.map.getCenter();
+        this.callbacks.onMapCenterMove({ lat: c.lat, lng: c.lng });
+      }
     });
 
     this.map.on('click', (e) => {
@@ -525,24 +606,142 @@ export class CycleMapEngine {
   }
 
   /**
-   * Source 1: Fetch HK Government DATA.GOV.HK / CSDI Transport Department Cycle Track & Parking data.
-   * Only real official geometry is merged (no synthetic straight-line fallback).
+   * Full-HK Cycleway Preload & 7-Day IndexedDB Sync Engine
+   * - Checks IndexedDB (`hk_cyclepilot_db`) first; if < 7 days old and not forced, renders in 0s!
+   * - Otherwise fetches all of Hong Kong in 3 regional batches with multi-mirror Overpass failover
+   *   + optional DATA.GOV.HK Transport Department merge, reporting live progress (0% -> 100%).
    */
-  async loadOfficialHKData() {
-    const cachedTracks = readCache('td_tracks');
-    const cachedParking = readCache('td_parking');
+  async syncFullHKCycleData({ force = false } = {}) {
+    if (this.isSyncing) return;
 
-    if (cachedTracks && Array.isArray(cachedTracks.features)) {
-      cachedTracks.features.forEach((f, i) => this.featureStore.tracks.set(`td_t_${i}`, f));
+    const emitProgress = (payload) => {
+      this.callbacks.onSyncProgress?.(payload);
+    };
+
+    if (!force) {
+      const cached = await idbGetFullHK();
+      if (cached && Array.isArray(cached.tracks) && cached.tracks.length > 0) {
+        const ageMs = Date.now() - (cached.lastUpdated || 0);
+        if (ageMs < SEVEN_DAYS_MS) {
+          this.lastUpdated = cached.lastUpdated;
+          this._loadArraySnapshotIntoStore(cached);
+          this._syncGeoSourcesFromStore();
+          console.log(
+            `[HK CyclePilot] 0 秒秒開：已從 IndexedDB 載入全港單車徑（專用 ${cached.tracks.length} 條、共用 ${cached.shared?.length || 0} 條、泊位 ${cached.parking?.length || 0} 個）`
+          );
+          emitProgress({ visible: false, percent: 100, status: '離線快取已就緒', lastUpdated: this.lastUpdated });
+          return;
+        }
+        // Cache exists but expired (>7 days): render immediately while syncing fresh data
+        this._loadArraySnapshotIntoStore(cached);
+        this._syncGeoSourcesFromStore();
+      }
     }
-    if (cachedParking && Array.isArray(cachedParking.features)) {
-      cachedParking.features.forEach((f, i) => this.featureStore.parking.set(`td_p_${i}`, f));
-    }
-    if (cachedTracks || cachedParking) {
+
+    this.isSyncing = true;
+    this._notifyStatus();
+    emitProgress({
+      visible: true,
+      percent: 10,
+      status: '正在連線香港單車路網數據庫…',
+      detail: '準備全港分區同步'
+    });
+
+    // Reset dynamic stores before full sync (keep seed parking/hazards as base)
+    this.featureStore.tracks.clear();
+    this.featureStore.shared.clear();
+    this.featureStore.steps.clear();
+    this.featureStore.pois.clear();
+
+    let totalDownloadedWays = 0;
+
+    try {
+      for (let i = 0; i < HK_REGIONS.length; i++) {
+        const region = HK_REGIONS[i];
+        emitProgress({
+          visible: true,
+          percent: region.startPct,
+          status: `正在下載全港單車徑幾何軌跡（${region.name}）…`,
+          detail: `區域 ${i + 1} / ${HK_REGIONS.length}`
+        });
+
+        const json = await this._queryOverpassBbox(region.bbox);
+        if (json && Array.isArray(json.elements)) {
+          const parsed = this._parseOverpassGeomResponse(json);
+          this._mergeOverpassParsed(parsed);
+          totalDownloadedWays += parsed.tracks.length + parsed.shared.length;
+          console.log(
+            `[HK CyclePilot] ${region.name} 完成：專用 ${parsed.tracks.length} 條、共用 ${parsed.shared.length} 條、泊位 ${parsed.parking.length} 個`
+          );
+        }
+
+        emitProgress({
+          visible: true,
+          percent: region.endPct,
+          status: `已完成 ${region.name}（累計 ${totalDownloadedWays} 條單車徑）`,
+          detail: `區域 ${i + 1} / ${HK_REGIONS.length}`
+        });
+      }
+
+      // Optional non-blocking merge from HK Government DATA.GOV.HK Transport Department WFS
+      emitProgress({
+        visible: true,
+        percent: 90,
+        status: '正在索引全港單車泊位、推車提示與運輸署開放數據…',
+        detail: '合併去重中'
+      });
+      await this._mergeOfficialTransportDeptData();
+
+      // Save full snapshot to IndexedDB with 7-day timestamp
+      emitProgress({
+        visible: true,
+        percent: 96,
+        status: '正在寫入 IndexedDB 7 日離線快取…',
+        detail: '完成後將支援 0 秒秒開'
+      });
+
+      this.lastUpdated = Date.now();
+      const snapshot = {
+        lastUpdated: this.lastUpdated,
+        tracks: Array.from(this.featureStore.tracks.values()),
+        shared: Array.from(this.featureStore.shared.values()),
+        parking: Array.from(this.featureStore.parking.values()),
+        hazards: Array.from(this.featureStore.hazards.values()),
+        steps: Array.from(this.featureStore.steps.values()),
+        pois: Array.from(this.featureStore.pois.values())
+      };
+      await idbSaveFullHK(snapshot);
+
       this._syncGeoSourcesFromStore();
-      return;
+      emitProgress({
+        visible: true,
+        percent: 100,
+        status: `寫入離線快取完成！（共 ${snapshot.tracks.length + snapshot.shared.length} 條單車徑）`,
+        detail: '下次開啟自動 0 秒秒開',
+        done: true,
+        lastUpdated: this.lastUpdated
+      });
+    } finally {
+      this.isSyncing = false;
+      this._notifyStatus();
     }
+  }
 
+  _loadArraySnapshotIntoStore(snapshot) {
+    this.featureStore.tracks.clear();
+    this.featureStore.shared.clear();
+    this.featureStore.steps.clear();
+    this.featureStore.pois.clear();
+
+    (snapshot.tracks || []).forEach((f, i) => this.featureStore.tracks.set(`idb_t_${i}`, f));
+    (snapshot.shared || []).forEach((f, i) => this.featureStore.shared.set(`idb_s_${i}`, f));
+    (snapshot.parking || []).forEach((f, i) => this.featureStore.parking.set(`idb_p_${i}`, f));
+    (snapshot.hazards || []).forEach((f, i) => this.featureStore.hazards.set(`idb_h_${i}`, f));
+    (snapshot.steps || []).forEach((f, i) => this.featureStore.steps.set(`idb_st_${i}`, f));
+    (snapshot.pois || []).forEach((f, i) => this.featureStore.pois.set(`idb_poi_${i}`, f));
+  }
+
+  async _mergeOfficialTransportDeptData() {
     const tdTrackUrl =
       'https://portal.csdi.gov.hk/server/services/common/td_rcd_1638948195538_86614/MapServer/WFSServer?service=WFS&version=2.0.0&request=GetFeature&typeNames=Cycle_Track_Network&outputFormat=GEOJSON&count=600';
     const tdParkingUrl =
@@ -551,7 +750,7 @@ export class CycleMapEngine {
     const fetchOfficial = async (url) => {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 4500);
         const res = await fetch(url, { signal: controller.signal });
         clearTimeout(timer);
         if (!res.ok) return null;
@@ -560,7 +759,7 @@ export class CycleMapEngine {
           return json;
         }
       } catch (_) {
-        // CSDI WFS unavailable/CORS — real geometry will be fetched via Overpass API
+        // Silently continue with OSM data
       }
       return null;
     };
@@ -571,78 +770,27 @@ export class CycleMapEngine {
     ]);
 
     if (remoteTracks) {
-      writeCache('td_tracks', remoteTracks);
       remoteTracks.features.forEach((f, i) => this.featureStore.tracks.set(`td_t_${i}`, f));
-      console.log(`[HK CyclePilot] DATA.GOV.HK 運輸署單車徑載入成功：${remoteTracks.features.length} 條線段`);
+      console.log(`[HK CyclePilot] DATA.GOV.HK 運輸署單車徑合併：${remoteTracks.features.length} 條`);
     }
-
     if (remoteParking) {
-      const normalized = remoteParking.features
+      remoteParking.features
         .filter((f) => f.geometry && f.geometry.type === 'Point')
-        .map((f) => ({
-          type: 'Feature',
-          geometry: f.geometry,
-          properties: {
-            name: f.properties?.NAME_TC || f.properties?.LOCATION_TC || '運輸署單車泊位',
-            address: f.properties?.ADDRESS_TC || f.properties?.DISTRICT_TC || '香港運輸署開放數據',
-            capacity: f.properties?.CAPACITY ? `${f.properties.CAPACITY} 個合法泊位` : '合法單車泊位'
-          }
-        }));
-      writeCache('td_parking', { type: 'FeatureCollection', features: normalized });
-      normalized.forEach((f, i) => this.featureStore.parking.set(`td_p_${i}`, f));
-      console.log(`[HK CyclePilot] DATA.GOV.HK 運輸署單車泊位載入成功：${normalized.length} 個`);
+        .forEach((f, i) => {
+          this.featureStore.parking.set(`td_p_${i}`, {
+            type: 'Feature',
+            geometry: f.geometry,
+            properties: {
+              name: f.properties?.NAME_TC || f.properties?.LOCATION_TC || '運輸署單車泊位',
+              address: f.properties?.ADDRESS_TC || f.properties?.DISTRICT_TC || '香港運輸署開放數據',
+              capacity: f.properties?.CAPACITY ? `${f.properties.CAPACITY} 個合法泊位` : '合法單車泊位'
+            }
+          });
+        });
     }
-
-    this._syncGeoSourcesFromStore();
   }
 
-  /**
-   * Source 2: OpenStreetMap Overpass API dynamic bbox query using `out geom;`
-   * - Automatic multi-mirror failover (overpass-api.de -> kumi.systems -> maps.mail.ru)
-   * - Expands viewport bbox by 20% and caches per grid in localStorage
-   */
-  scheduleOverpassFetch(delayMs = 800) {
-    if (this.overpassTimer) clearTimeout(this.overpassTimer);
-    this.overpassTimer = setTimeout(() => this.fetchOverpassForViewport(), delayMs);
-  }
-
-  async fetchOverpassForViewport() {
-    if (!this.map) return;
-    if (this.map.getZoom() < 11.5) {
-      this._notifyStatus();
-      return;
-    }
-
-    const bounds = this.map.getBounds();
-    const center = this.map.getCenter();
-    // Expand visible viewport by 20%, capped to keep Overpass queries fast & responsive
-    const spanLat = (bounds.getNorth() - bounds.getSouth()) * 1.2;
-    const spanLng = (bounds.getEast() - bounds.getWest()) * 1.2;
-    const halfLat = Math.min(0.065, Math.max(0.018, spanLat / 2));
-    const halfLng = Math.min(0.075, Math.max(0.02, spanLng / 2));
-
-    const s = Math.max(22.15, center.lat - halfLat);
-    const n = Math.min(22.56, center.lat + halfLat);
-    const w = Math.max(113.82, center.lng - halfLng);
-    const e = Math.min(114.44, center.lng + halfLng);
-
-    const gridKey = `ov3_${s.toFixed(2)}_${w.toFixed(2)}_${n.toFixed(2)}_${e.toFixed(2)}`;
-    if (this.loadedGrids.has(gridKey)) return;
-
-    const cached = readCache(gridKey);
-    if (cached) {
-      this.loadedGrids.add(gridKey);
-      this._mergeOverpassParsed(cached);
-      console.log(
-        `[HK CyclePilot] 從本地快取載入 (${gridKey})：專用單車徑 ${cached.tracks?.length || 0} 條、共用徑 ${cached.shared?.length || 0} 條、泊位 ${cached.parking?.length || 0} 個`
-      );
-      return;
-    }
-
-    this.isFetchingOverpass = true;
-    this._notifyStatus();
-
-    const bbox = `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
+  async _queryOverpassBbox(bbox) {
     const query = `
 [out:json][timeout:25];
 (
@@ -663,62 +811,43 @@ export class CycleMapEngine {
 out geom;
 `;
 
-    // Build ordered failover list starting from last known healthy mirror
     const orderedMirrors = [
       ...OVERPASS_MIRRORS.slice(this.preferredMirrorIdx),
       ...OVERPASS_MIRRORS.slice(0, this.preferredMirrorIdx)
     ];
 
-    try {
-      let json = null;
-      for (const mirror of orderedMirrors) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), mirror.timeoutMs);
-          const res = await fetch(mirror.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-              Accept: 'application/json'
-            },
-            body: `data=${encodeURIComponent(query)}`,
-            signal: controller.signal
-          });
-          clearTimeout(timer);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    for (const mirror of orderedMirrors) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), mirror.timeoutMs);
+        const res = await fetch(mirror.url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            Accept: 'application/json'
+          },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-          const text = await res.text();
-          // Guard against Overpass mirrors returning HTTP 200 with HTML/XML runtime error
-          if (!text.trim().startsWith('{')) {
-            throw new Error('Non-JSON Overpass response');
-          }
-          const parsedJson = JSON.parse(text);
-          if (!parsedJson || !Array.isArray(parsedJson.elements)) {
-            throw new Error('Missing elements array');
-          }
-
-          json = parsedJson;
-          this.preferredMirrorIdx = OVERPASS_MIRRORS.findIndex((m) => m.url === mirror.url);
-          console.log(`[HK CyclePilot] Overpass 成功 (${mirror.url})：回傳 ${json.elements.length} 個 OSM 物件`);
-          break;
-        } catch (epErr) {
-          console.warn(`[HK CyclePilot] Overpass 鏡像失敗，切換下一個 (${mirror.url}):`, epErr.message);
+        const text = await res.text();
+        if (!text.trim().startsWith('{')) {
+          throw new Error('Non-JSON Overpass response');
         }
-      }
+        const parsedJson = JSON.parse(text);
+        if (!parsedJson || !Array.isArray(parsedJson.elements)) {
+          throw new Error('Missing elements array');
+        }
 
-      if (json && Array.isArray(json.elements)) {
-        const parsed = this._parseOverpassGeomResponse(json);
-        this.loadedGrids.add(gridKey);
-        writeCache(gridKey, parsed);
-        this._mergeOverpassParsed(parsed);
-        console.log(
-          `[HK CyclePilot] 解析完成：專用單車徑 ${parsed.tracks.length} 條、共用徑 ${parsed.shared.length} 條、單車泊位 ${parsed.parking.length} 個、推車/斜道 ${parsed.hazards.length} 個`
-        );
+        this.preferredMirrorIdx = OVERPASS_MIRRORS.findIndex((m) => m.url === mirror.url);
+        return parsedJson;
+      } catch (epErr) {
+        console.warn(`[HK CyclePilot] Overpass 鏡像切換 (${mirror.url}):`, epErr.message);
       }
-    } finally {
-      this.isFetchingOverpass = false;
-      this._notifyStatus();
     }
+    return null;
   }
 
   _getElementPoint(el) {
@@ -936,7 +1065,8 @@ out geom;
 
   _notifyStatus() {
     this.callbacks.onStatusUpdate?.({
-      loading: this.isFetchingOverpass,
+      loading: this.isSyncing,
+      lastUpdated: this.lastUpdated,
       officialTrackCount: this.officialTracksGeoJSON.features.length,
       parkingCount: this.parkingGeoJSON.features.length,
       sharedCount: this.osmSharedGeoJSON.features.length,
