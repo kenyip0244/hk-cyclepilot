@@ -199,6 +199,7 @@ export class CycleMapEngine {
     this.osmHazardsGeoJSON = HK_BACKBONE_HAZARDS;
     this.osmStepsGeoJSON = { type: 'FeatureCollection', features: [] };
     this.osmPoiGeoJSON = { type: 'FeatureCollection', features: [] };
+    this.activeRouteGeoJSON = { type: 'FeatureCollection', features: [] };
 
     this.waypointMarkers = [];
     this.gpsMarker = null;
@@ -206,12 +207,13 @@ export class CycleMapEngine {
 
     this.overpassTimer = null;
     this.lastOverpassGrid = '';
+    this._interactionsBound = false;
   }
 
   init() {
     this.map = new maplibregl.Map({
       container: this.containerId,
-      style: this._buildBasemapStyle(this.theme),
+      style: this._getStyleUrl(this.theme),
       center: [114.2055, 22.4265], // Hong Kong Science Park / Tolo Harbour default view
       zoom: 14,
       pitch: 0,
@@ -222,10 +224,17 @@ export class CycleMapEngine {
 
     this.map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 
-    this.map.on('load', () => {
+    // Re-attach custom icons & all cycle layers on initial load AND every Day/Night theme switch
+    this.map.on('style.load', () => {
       this._setupCustomIcons();
       this._setupDataLayers();
-      this._bindLayerInteractions();
+      if (!this._interactionsBound) {
+        this._bindLayerInteractions();
+        this._interactionsBound = true;
+      }
+    });
+
+    this.map.on('load', () => {
       this.loadOfficialHKData();
       this.scheduleOverpassFetch(400);
     });
@@ -248,40 +257,11 @@ export class CycleMapEngine {
     });
   }
 
-  _buildBasemapStyle(theme) {
-    const tiles =
-      theme === 'dark'
-        ? [
-            'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-            'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-            'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-          ]
-        : [
-            'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-            'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-            'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png'
-          ];
-
-    return {
-      version: 8,
-      sources: {
-        basemap: {
-          type: 'raster',
-          tiles,
-          tileSize: 256,
-          attribution: '© OpenStreetMap · CARTO · DATA.GOV.HK 運輸署'
-        }
-      },
-      layers: [
-        {
-          id: 'basemap-layer',
-          type: 'raster',
-          source: 'basemap',
-          minzoom: 0,
-          maxzoom: 20
-        }
-      ]
-    };
+  _getStyleUrl(theme) {
+    // 100% Free, keyless OpenFreeMap vector styles (no API key, no watermark, 3D buildings supported)
+    return theme === 'dark'
+      ? 'https://tiles.openfreemap.org/styles/dark'
+      : 'https://tiles.openfreemap.org/styles/liberty';
   }
 
   /**
@@ -333,7 +313,7 @@ export class CycleMapEngine {
 
     addOrUpdateSource('official-tracks', this.officialTracksGeoJSON);
     addOrUpdateSource('osm-shared', this.osmSharedGeoJSON);
-    addOrUpdateSource('active-route', { type: 'FeatureCollection', features: [] });
+    addOrUpdateSource('active-route', this.activeRouteGeoJSON);
     addOrUpdateSource('parking-points', this.parkingGeoJSON);
     addOrUpdateSource('hazard-points', this.osmHazardsGeoJSON);
     addOrUpdateSource('steps-points', this.osmStepsGeoJSON);
@@ -809,14 +789,14 @@ export class CycleMapEngine {
   renderRoute(routeData) {
     if (!this.map) return;
 
-    const routeFC = routeData
+    this.activeRouteGeoJSON = routeData
       ? {
           type: 'FeatureCollection',
           features: [{ type: 'Feature', properties: {}, geometry: routeData.geometry }]
         }
       : { type: 'FeatureCollection', features: [] };
 
-    this.map.getSource('active-route')?.setData(routeFC);
+    this.map.getSource('active-route')?.setData(this.activeRouteGeoJSON);
 
     // Clear old waypoint markers
     this.waypointMarkers.forEach((m) => m.remove());
@@ -911,35 +891,8 @@ export class CycleMapEngine {
   setTheme(theme) {
     this.theme = theme === 'dark' ? 'dark' : 'light';
     if (!this.map) return;
-
-    const tiles =
-      this.theme === 'dark'
-        ? [
-            'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-            'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-            'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-          ]
-        : [
-            'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-            'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-            'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png'
-          ];
-
-    // Swap basemap tiles cleanly without losing custom overlay layers
-    if (this.map.getLayer('basemap-layer')) this.map.removeLayer('basemap-layer');
-    if (this.map.getSource('basemap')) this.map.removeSource('basemap');
-
-    this.map.addSource('basemap', {
-      type: 'raster',
-      tiles,
-      tileSize: 256,
-      attribution: '© OpenStreetMap · CARTO · DATA.GOV.HK 運輸署'
-    });
-    const firstOverlay = this.map.getLayer('official-tracks-casing') ? 'official-tracks-casing' : undefined;
-    this.map.addLayer(
-      { id: 'basemap-layer', type: 'raster', source: 'basemap', minzoom: 0, maxzoom: 20 },
-      firstOverlay
-    );
+    // Switching style triggers 'style.load' which automatically re-mounts all custom icons, cycle layers & active route on top
+    this.map.setStyle(this._getStyleUrl(this.theme));
   }
 
   flyTo(lat, lng, zoom = 15.5) {

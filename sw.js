@@ -3,7 +3,7 @@
  * Caches static app shell + MapLibre assets + map tiles / cycle data for offline resilience.
  */
 
-const CACHE_VERSION = 'hk-cyclepilot-v1.0.0';
+const CACHE_VERSION = 'hk-cyclepilot-v1.1.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -90,10 +90,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Map tiles (OSM / Carto) & Government GeoJSON: Stale-While-Revalidate in RUNTIME_CACHE
+  // Map tiles (OpenFreeMap) & Government GeoJSON: Stale-While-Revalidate in RUNTIME_CACHE
   const isTileOrGeo =
-    url.hostname.includes('basemaps.cartocdn.com') ||
-    url.hostname.includes('tile.openstreetmap.org') ||
+    url.hostname.includes('tiles.openfreemap.org') ||
     url.hostname.includes('portal.csdi.gov.hk') ||
     url.hostname.includes('static.data.gov.hk');
 
