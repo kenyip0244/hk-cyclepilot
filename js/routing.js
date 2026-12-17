@@ -600,26 +600,27 @@ function emptyFC() {
 }
 
 /* ============================================================================
-   3. CLIENT-SIDE CYCLEWAY A* GRAPH ROUTER (25m CROSSING / GAP STITCHING)
+   3. CLIENT-SIDE CYCLEWAY A* GRAPH ROUTER (45m CROSSING / GAP BRIDGING)
    ============================================================================ */
-function buildCyclewayGraph(indexedTracks) {
-  if (cachedCyclewayGraph && cachedGraphFeatureCount === indexedTracks.length) {
+function buildCyclewayGraph(dedicatedTracks, sharedTracks = []) {
+  const totalFeatureSig = dedicatedTracks.length * 100000 + sharedTracks.length;
+  if (cachedCyclewayGraph && cachedGraphFeatureCount === totalFeatureSig) {
     return cachedCyclewayGraph;
   }
 
-  const nodes = []; // { id, lng, lat, edges: [{ to, weight, name }] }
+  const nodes = []; // { id, lng, lat, trackId, edges: [{ to, weight, name }] }
   const nodeKeyMap = new Map();
-  const cellIndex = new Map(); // spatial grid ~35m cells for 25m crossing stitching
-  const CELL_SIZE = 0.00032;
+  const cellIndex = new Map(); // spatial grid ~48m cells for 45m crossing bridging
+  const CELL_SIZE = 0.00045;
 
   const getCellKey = (lng, lat) => `${Math.floor(lng / CELL_SIZE)}_${Math.floor(lat / CELL_SIZE)}`;
 
-  const getOrCreateNode = (lng, lat) => {
+  const getOrCreateNode = (lng, lat, trackId) => {
     // Merge vertices within ~1m
     const key = `${Math.round(lng * 100000)}_${Math.round(lat * 100000)}`;
     if (nodeKeyMap.has(key)) return nodeKeyMap.get(key);
     const id = nodes.length;
-    const node = { id, lng, lat, edges: [] };
+    const node = { id, lng, lat, trackId, edges: [] };
     nodes.push(node);
     nodeKeyMap.set(key, id);
 
@@ -636,23 +637,33 @@ function buildCyclewayGraph(indexedTracks) {
   };
 
   const endpoints = [];
-  for (const tr of indexedTracks) {
-    let prevId = null;
-    for (let i = 0; i < tr.coords.length; i++) {
-      const [lng, lat] = tr.coords[i];
-      const id = getOrCreateNode(lng, lat);
-      if (i === 0 || i === tr.coords.length - 1) endpoints.push(id);
-      if (prevId !== null && prevId !== id) {
-        const d = haversineMeters(nodes[prevId].lat, nodes[prevId].lng, lat, lng);
-        addEdge(prevId, id, d, tr.name);
-      }
-      prevId = id;
-    }
-  }
+  let trackCounter = 0;
 
-  // Auto-stitch track breaks / zebra crossings within 25m between endpoints & nearby nodes
-  const STITCH_METERS = 25;
-  const stitchedPairs = new Set();
+  const ingestTrackList = (trackList, weightMultiplier) => {
+    for (const tr of trackList) {
+      const tid = trackCounter++;
+      let prevId = null;
+      for (let i = 0; i < tr.coords.length; i++) {
+        const [lng, lat] = tr.coords[i];
+        const id = getOrCreateNode(lng, lat, tid);
+        if (i === 0 || i === tr.coords.length - 1) endpoints.push(id);
+        if (prevId !== null && prevId !== id) {
+          const d = haversineMeters(nodes[prevId].lat, nodes[prevId].lng, lat, lng);
+          addEdge(prevId, id, d * weightMultiplier, tr.name);
+        }
+        prevId = id;
+      }
+    }
+  };
+
+  // Dedicated green cycleways: weight = actual distance * 1.0
+  ingestTrackList(dedicatedTracks, 1.0);
+  // Shared waterfront/estate cycle links: slight 1.25x weight so dedicated green tracks win
+  ingestTrackList(sharedTracks, 1.25);
+
+  // CRITICAL: Auto-bridge HK road crossings, zebra crossings & estate gates within 45m (weight = d * 1.5)
+  const BRIDGE_METERS = 45;
+  const bridgedPairs = new Set();
   for (const epId of endpoints) {
     const ep = nodes[epId];
     const cx = Math.floor(ep.lng / CELL_SIZE);
@@ -664,28 +675,31 @@ function buildCyclewayGraph(indexedTracks) {
         for (const otherId of bucket) {
           if (otherId === epId) continue;
           const pairKey = epId < otherId ? `${epId}_${otherId}` : `${otherId}_${epId}`;
-          if (stitchedPairs.has(pairKey)) continue;
+          if (bridgedPairs.has(pairKey)) continue;
           const d = haversineMeters(ep.lat, ep.lng, nodes[otherId].lat, nodes[otherId].lng);
-          if (d <= STITCH_METERS) {
-            stitchedPairs.add(pairKey);
-            // Slight penalty for crossing breaks so continuous tracks are preferred
-            addEdge(epId, otherId, d * 1.15 + 3, '單車徑過路處');
+          if (d <= BRIDGE_METERS) {
+            bridgedPairs.add(pairKey);
+            addEdge(epId, otherId, d * 1.5, '單車徑過路處');
           }
         }
       }
     }
   }
 
+  console.log(
+    `[Routing] Built Local Cycleway Graph: ${nodes.length} nodes, ${bridgedPairs.size} crossing bridges (<=45m)`
+  );
+
   cachedCyclewayGraph = { nodes, cellIndex, CELL_SIZE };
-  cachedGraphFeatureCount = indexedTracks.length;
+  cachedGraphFeatureCount = totalFeatureSig;
   return cachedCyclewayGraph;
 }
 
-function findNearestGraphNode(graph, lat, lng, maxDistMeters = 120) {
+function findNearestGraphNode(graph, lat, lng, maxDistMeters = 300) {
   const { nodes, cellIndex, CELL_SIZE } = graph;
   const cx = Math.floor(lng / CELL_SIZE);
   const cy = Math.floor(lat / CELL_SIZE);
-  const radiusCells = Math.ceil(maxDistMeters / 30);
+  const radiusCells = Math.ceil(maxDistMeters / 45);
 
   let bestId = -1;
   let bestDist = maxDistMeters;
@@ -706,14 +720,14 @@ function findNearestGraphNode(graph, lat, lng, maxDistMeters = 120) {
 }
 
 /**
- * Run A* search on the local HK Cycleway Graph between two coordinates.
- * Returns { coords, distanceMeters, names } or null if disconnected.
+ * Run A* search on the local HK Cycleway Graph between S_cycle and E_cycle (within 300m of waypoints).
+ * Returns { coords, distanceMeters, startNodeCoord, endNodeCoord } or null if disconnected.
  */
 function findLocalCyclewayPath(graph, startPt, endPt) {
   if (!graph || graph.nodes.length === 0) return null;
 
-  const startId = findNearestGraphNode(graph, startPt.lat, startPt.lng, 110);
-  const endId = findNearestGraphNode(graph, endPt.lat, endPt.lng, 110);
+  const startId = findNearestGraphNode(graph, startPt.lat, startPt.lng, 300);
+  const endId = findNearestGraphNode(graph, endPt.lat, endPt.lng, 300);
   if (startId < 0 || endId < 0 || startId === endId) return null;
 
   const { nodes } = graph;
@@ -759,12 +773,11 @@ function findLocalCyclewayPath(graph, startPt, endPt) {
   push({ id: startId, f: haversineMeters(nodes[startId].lat, nodes[startId].lng, endNode.lat, endNode.lng) });
 
   let iterations = 0;
-  const MAX_ITER = 25000;
+  const MAX_ITER = 80000;
 
   while (heap.length > 0 && iterations++ < MAX_ITER) {
     const cur = pop();
     if (cur.id === endId) {
-      // Reconstruct path
       const coords = [];
       let curr = endId;
       while (curr !== -1) {
@@ -795,6 +808,29 @@ function findLocalCyclewayPath(graph, startPt, endPt) {
   }
 
   return null;
+}
+
+/**
+ * Fetch a short Last-Mile connector (Origin -> S_cycle or E_cycle -> Destination)
+ * via OSRM foot/bike with fast 2.8s timeout, falling back to a direct safe line if unreachable.
+ */
+async function buildLastMileConnector(fromCoord, toCoord) {
+  const dist = haversineMeters(fromCoord[1], fromCoord[0], toCoord[1], toCoord[0]);
+  if (dist <= 12) return [fromCoord, toCoord];
+  try {
+    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${fromCoord[0].toFixed(6)},${fromCoord[1].toFixed(6)};${toCoord[0].toFixed(6)},${toCoord[1].toFixed(6)}?overview=full&geometries=geojson`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(2800) });
+    if (res.ok) {
+      const data = await res.json();
+      const coords = data?.routes?.[0]?.geometry?.coordinates;
+      if (Array.isArray(coords) && coords.length >= 2) {
+        return [fromCoord, ...coords, toCoord];
+      }
+    }
+  } catch (_) {
+    // Fallback to clean direct connector
+  }
+  return [fromCoord, toCoord];
 }
 
 /**
@@ -1133,24 +1169,27 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
   }
 
   const indexedDedicated = extractLineFeaturesWithBBox(officialTracksGeoJSON);
+  const indexedShared = extractLineFeaturesWithBBox(sharedTracksGeoJSON);
   const waypointNames = validPoints.map((p) => p.name);
   const totalLegs = validPoints.length - 1;
 
-  // Step 1: In cycle_track mode, snap waypoints within 150m to nearest green cycleway
+  // Step 1: In cycle_track mode, snap waypoints within 300m to nearest green cycleway (S_cycle / E_cycle)
   const anchors = validPoints.map((pt) => {
     if (mode === 'cycle_track' && indexedDedicated.length > 0) {
-      const snap = snapPointToCycleway(pt, indexedDedicated, 150);
+      const snap = snapPointToCycleway(pt, indexedDedicated, 300);
       if (snap.snapped) {
-        console.log(`[HK CyclePilot] 站點「${pt.name}」已吸附至最近單車徑（距離 ${snap.snapDistMeters}m）`);
+        console.log(`[Routing] 站點「${pt.name}」已吸附至最近單車徑（距離 ${snap.snapDistMeters}m）`);
         return { ...pt, lat: snap.lat, lng: snap.lng, origLat: pt.lat, origLng: pt.lng, snapped: true };
       }
     }
     return { ...pt, origLat: pt.lat, origLng: pt.lng, snapped: false };
   });
 
-  // Build local A* cycleway graph once if in cycle_track mode
+  // Build Local Cycleway A* Graph (45m crossing bridge) once when in cycle_track mode
   const localGraph =
-    mode === 'cycle_track' && indexedDedicated.length > 0 ? buildCyclewayGraph(indexedDedicated) : null;
+    mode === 'cycle_track' && indexedDedicated.length > 0
+      ? buildCyclewayGraph(indexedDedicated, indexedShared)
+      : null;
 
   const combinedCoords = [];
   const allSteps = [];
@@ -1162,13 +1201,13 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     const toAnchor = anchors[legIdx + 1];
     let legResult = null;
 
-    // Engine A: Try Local Cycleway A* Graph first in strict `cycle_track` mode
+    // Engine A (PRIMARY for cycle_track): Local Cycleway Graph A* Router (S_cycle -> E_cycle)
     if (mode === 'cycle_track' && localGraph) {
       const directDist = haversineMeters(fromAnchor.lat, fromAnchor.lng, toAnchor.lat, toAnchor.lng);
       const localPath = findLocalCyclewayPath(localGraph, fromAnchor, toAnchor);
-      if (localPath && localPath.coords.length >= 2 && localPath.distanceMeters <= Math.max(600, directDist * 1.9)) {
+      if (localPath && localPath.coords.length >= 2 && localPath.distanceMeters <= Math.max(900, directDist * 3.2)) {
         console.log(
-          `[HK CyclePilot] 第 ${legIdx + 1} 段採用本地單車徑 A* 貼線路由（${Math.round(localPath.distanceMeters)}m）`
+          `[Routing] Using Local Cycleway Graph (第 ${legIdx + 1} 段純單車徑主幹 ${Math.round(localPath.distanceMeters)}m)`
         );
         const legSteps = buildStepsFromCyclewayCoords(localPath.coords, legIdx, totalLegs, waypointNames);
         legResult = {
@@ -1180,29 +1219,37 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       }
     }
 
-    // Engine B: Valhalla Bicycle API (use_roads=0.05 strict / 0.45 delivery / use_hills=0 flat)
+    // Engine B (Fallback only when local cycleway network is disconnected, or in delivery/flat mode)
     if (!legResult) {
+      console.log(`[Routing] Fallback to External Router (第 ${legIdx + 1} 段, mode=${mode})`);
       try {
         legResult = await fetchValhallaLeg(fromAnchor, toAnchor, mode, legIdx, totalLegs, waypointNames);
-        console.log(
-          `[HK CyclePilot] 第 ${legIdx + 1} 段採用 Valhalla Bicycle (${mode}) 路由（${legResult.distanceMeters}m）`
-        );
       } catch (valErr) {
         console.warn('[Routing] Valhalla failed, trying OSRM emergency fallback:', valErr.message);
         legResult = await fetchOsrmEmergencyLeg(fromAnchor, toAnchor, legIdx, totalLegs, waypointNames);
       }
     }
 
-    // Stitch Last-Mile connector from original Start/End gate if snapped > 10m away
-    const legCoords = legResult.coords.slice();
+    // Last-Mile connectors: Origin -> S_cycle and E_cycle -> Destination (rendered as orange-blue dashed)
+    let legCoords = legResult.coords.slice();
+    let extraLastMileDist = 0;
+
     if (legIdx === 0 && fromAnchor.snapped) {
       const dStart = haversineMeters(fromAnchor.origLat, fromAnchor.origLng, legCoords[0][1], legCoords[0][0]);
-      if (dStart > 10) legCoords.unshift([fromAnchor.origLng, fromAnchor.origLat]);
+      if (dStart > 12) {
+        const startConn = await buildLastMileConnector([fromAnchor.origLng, fromAnchor.origLat], legCoords[0]);
+        legCoords = [...startConn.slice(0, -1), ...legCoords];
+        extraLastMileDist += Math.round(dStart);
+      }
     }
     if (legIdx === totalLegs - 1 && toAnchor.snapped) {
       const lastC = legCoords[legCoords.length - 1];
       const dEnd = haversineMeters(toAnchor.origLat, toAnchor.origLng, lastC[1], lastC[0]);
-      if (dEnd > 10) legCoords.push([toAnchor.origLng, toAnchor.origLat]);
+      if (dEnd > 12) {
+        const endConn = await buildLastMileConnector(lastC, [toAnchor.origLng, toAnchor.origLat]);
+        legCoords = [...legCoords, ...endConn.slice(1)];
+        extraLastMileDist += Math.round(dEnd);
+      }
     }
 
     if (combinedCoords.length > 0) {
@@ -1211,11 +1258,12 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       combinedCoords.push(...legCoords);
     }
 
-    totalDistanceMeters += legResult.distanceMeters;
+    const legTotalDist = legResult.distanceMeters + extraLastMileDist;
+    totalDistanceMeters += legTotalDist;
     legSummaries.push({
       fromLabel: legIdx === 0 ? '起' : String(legIdx),
       toLabel: legIdx === totalLegs - 1 ? '終' : String(legIdx + 1),
-      distanceMeters: legResult.distanceMeters
+      distanceMeters: legTotalDist
     });
     allSteps.push(...legResult.steps);
   }
