@@ -11,6 +11,7 @@ import {
   HK_PRESET_PLACES,
   searchHKPlaces,
   reverseGeocodeHK,
+  findBuildingMainEntrance,
   calculateMultiWaypointRoute,
   haversineMeters,
   computeBearing,
@@ -29,7 +30,17 @@ const RECENT_SEARCH_KEY = 'hkcp_recent_searches_v1';
 
 class CyclePilotApp {
   constructor() {
-    this.voice = new VoiceController();
+    this.voice = new VoiceController({
+      onVoiceStatus: ({ hasCantoneseVoice, voiceName }) => {
+        if (!this.dom?.settingsVoiceStatus) return;
+        this.dom.settingsVoiceStatus.textContent = hasCantoneseVoice
+          ? `✅ 已鎖定廣東話語音：${voiceName}`
+          : '⚠️ 請確認手機已啟用 Google 粵語語音引擎（仍強制以 zh-HK 輸出）';
+      },
+      onMissingCantonese: () => {
+        this.showToast('請確認手機已啟用 Google 粵語語音引擎');
+      }
+    });
     this.mapEngine = null;
 
     this.state = {
@@ -47,6 +58,7 @@ class CyclePilotApp {
       ],
       searchTargetIdx: null,
       pickingIndex: null,
+      pickingGateMode: false,
       pickedCenterCoords: null,
       pickedCenterName: '',
       syncDismissedToBg: false,
@@ -155,6 +167,8 @@ class CyclePilotApp {
       previewElevation: document.getElementById('preview-elevation'),
       previewSpeed: document.getElementById('preview-speed'),
       segmentPills: document.getElementById('segment-pills'),
+      btnToggleEntrance: document.getElementById('btn-toggle-entrance'),
+      btnAdjustGate: document.getElementById('btn-adjust-gate'),
       btnStartNav: document.getElementById('btn-start-nav'),
       btnSimNav: document.getElementById('btn-sim-nav'),
       stepsCountBadge: document.getElementById('steps-count-badge'),
@@ -179,6 +193,7 @@ class CyclePilotApp {
       inputCruiseSpeed: document.getElementById('input-cruise-speed'),
       labelCruiseSpeed: document.getElementById('label-cruise-speed'),
       toggleVoiceSetting: document.getElementById('toggle-voice-setting'),
+      settingsVoiceStatus: document.getElementById('settings-voice-status'),
       toggleVibrateSetting: document.getElementById('toggle-vibrate-setting'),
       btnTestVoice: document.getElementById('btn-test-voice'),
       btnClearCache: document.getElementById('btn-clear-cache'),
@@ -300,6 +315,35 @@ class CyclePilotApp {
       this._setSheetState('half');
     });
 
+    // Entrance-First Toggle (Main Entrance <-> Building Center)
+    this.dom.btnToggleEntrance.addEventListener('click', () => {
+      const endIdx = this.state.waypoints.length - 1;
+      const dest = this.state.waypoints[endIdx];
+      if (!dest || !Number.isFinite(dest.entranceLat) || !Number.isFinite(dest.centerLat)) return;
+
+      dest.usingEntrance = !dest.usingEntrance;
+      if (dest.usingEntrance) {
+        dest.lat = dest.entranceLat;
+        dest.lng = dest.entranceLng;
+        this.showToast(`🚪 已切換至大門位置（${dest.entranceLabel || '正門'}）`);
+      } else {
+        dest.lat = dest.centerLat;
+        dest.lng = dest.centerLng;
+        this.showToast('📍 已切換回建築物中心點');
+      }
+      this._updateEntranceBadgeUI();
+      this.calculateAndDisplayRoute();
+    });
+
+    // Manual "🚪 微調大門" button -> crosshair pin centered on destination at zoom 17.5
+    this.dom.btnAdjustGate.addEventListener('click', () => {
+      const endIdx = this.state.waypoints.length - 1;
+      const dest = this.state.waypoints[endIdx];
+      if (!dest || !Number.isFinite(dest.lat)) return;
+      this.mapEngine.flyTo(dest.lat, dest.lng, 17.5);
+      this._enterCenterPinMode(endIdx, { gateMode: true });
+    });
+
     // Quick Manual Full-HK Sync button in header & Settings modal
     const triggerManualSync = () => {
       this.dom.settingsModal.classList.add('hidden');
@@ -363,9 +407,9 @@ class CyclePilotApp {
       });
     });
 
-    // Quick Destination Chips
+    // Quick Destination Chips (with automatic Entrance-First lookup)
     this.dom.quickChips.forEach((chip) => {
-      chip.addEventListener('click', () => {
+      chip.addEventListener('click', async () => {
         const lat = parseFloat(chip.dataset.lat);
         const lng = parseFloat(chip.dataset.lng);
         const name = chip.dataset.name;
@@ -375,9 +419,15 @@ class CyclePilotApp {
           name,
           lat,
           lng,
+          centerLat: lat,
+          centerLng: lng,
+          entranceLat: null,
+          entranceLng: null,
+          usingEntrance: false,
           isGps: false
         };
         this._renderWaypoints();
+        await this._alignWaypointToEntranceIfNeeded(last);
         this.calculateAndDisplayRoute();
       });
     });
@@ -777,7 +827,7 @@ class CyclePilotApp {
     return ul;
   }
 
-  _selectSearchPlace(place) {
+  async _selectSearchPlace(place) {
     const idx = this.state.searchTargetIdx;
     if (idx === null) return;
 
@@ -786,25 +836,82 @@ class CyclePilotApp {
       name: place.name,
       lat: place.lat,
       lng: place.lng,
+      centerLat: place.lat,
+      centerLng: place.lng,
+      entranceLat: null,
+      entranceLng: null,
+      usingEntrance: false,
+      entranceLabel: '',
       isGps: false
     };
     this._saveRecentSearch(place);
     this._closeSearchOverlay();
     this._renderWaypoints();
 
+    // Automatically run Entrance-First lookup for destination / waypoints (not GPS start)
+    if (idx > 0) {
+      await this._alignWaypointToEntranceIfNeeded(idx);
+    }
+
     if (this._hasValidEndpoints()) {
       this.calculateAndDisplayRoute();
     } else {
-      this.mapEngine.flyTo(place.lat, place.lng, 15.5);
+      this.mapEngine.flyTo(this.state.waypoints[idx].lat, this.state.waypoints[idx].lng, 16);
+    }
+  }
+
+  async _alignWaypointToEntranceIfNeeded(wpIdx) {
+    const wp = this.state.waypoints[wpIdx];
+    if (!wp || wp.isGps || !Number.isFinite(wp.lat)) return;
+
+    const ent = await findBuildingMainEntrance(wp.lat, wp.lng, {
+      parkingGeoJSON: this.mapEngine?.parkingGeoJSON,
+      officialTracksGeoJSON: this.mapEngine?.officialTracksGeoJSON
+    });
+
+    if (ent && ent.found) {
+      wp.centerLat = wp.centerLat ?? wp.lat;
+      wp.centerLng = wp.centerLng ?? wp.lng;
+      wp.entranceLat = ent.lat;
+      wp.entranceLng = ent.lng;
+      wp.entranceLabel = ent.label;
+      wp.usingEntrance = true;
+      wp.lat = ent.lat;
+      wp.lng = ent.lng;
+      if (wpIdx === this.state.waypoints.length - 1) {
+        this.showToast(`🚪 已自動對齊「${wp.name}」大門入口`);
+      }
+    }
+    this._updateEntranceBadgeUI();
+  }
+
+  _updateEntranceBadgeUI() {
+    const dest = this.state.waypoints[this.state.waypoints.length - 1];
+    const btn = this.dom.btnToggleEntrance;
+    if (!btn) return;
+
+    if (dest && Number.isFinite(dest.entranceLat)) {
+      btn.classList.remove('hidden');
+      if (dest.usingEntrance) {
+        btn.classList.remove('is-center');
+        btn.textContent = `🚪 已自動對齊屋苑／大廈大門（點擊切回中心點）`;
+      } else {
+        btn.classList.add('is-center');
+        btn.textContent = `📍 目前使用中心點（點擊切回大門）`;
+      }
+    } else {
+      btn.classList.add('hidden');
     }
   }
 
   /* ==========================================================================
-     CENTER CROSSHAIR PIN MODE (Drag Map -> Confirm Exact Location)
+     CENTER CROSSHAIR PIN MODE (Drag Map -> Confirm Exact Location / Gate)
      ========================================================================== */
-  _enterCenterPinMode(wpIdx) {
+  _enterCenterPinMode(wpIdx, { gateMode = false } = {}) {
     this.state.pickingIndex = wpIdx;
-    this.dom.pinBarRole.textContent = `設定${this._getRoleLabel(wpIdx)}`;
+    this.state.pickingGateMode = gateMode;
+    this.dom.pinBarRole.textContent = gateMode ? '🚪 微調大門／閘口位置' : `設定${this._getRoleLabel(wpIdx)}`;
+    this.dom.btnConfirmPick.textContent = gateMode ? '✓ 確認大門位置' : '✓ 確認此位置';
     this.dom.centerPinOverlay.classList.remove('hidden');
     this.dom.centerPinBar.classList.remove('hidden');
 
@@ -821,6 +928,8 @@ class CyclePilotApp {
 
   _exitCenterPinMode() {
     this.state.pickingIndex = null;
+    this.state.pickingGateMode = false;
+    this.dom.btnConfirmPick.textContent = '✓ 確認此位置';
     this.dom.centerPinOverlay.classList.add('hidden');
     this.dom.centerPinBar.classList.add('hidden');
     this.dom.topMiniBar.classList.remove('hidden');
@@ -837,7 +946,9 @@ class CyclePilotApp {
       const name = await reverseGeocodeHK(lat, lng);
       if (this.state.pickingIndex !== null) {
         this.state.pickedCenterName = name;
-        this.dom.pinBarAddress.textContent = name;
+        this.dom.pinBarAddress.textContent = this.state.pickingGateMode
+          ? `大門座標：${name} (${lat.toFixed(5)}, ${lng.toFixed(5)})`
+          : name;
       }
     }, 350);
   }
@@ -845,8 +956,26 @@ class CyclePilotApp {
   _confirmCenterPin() {
     const idx = this.state.pickingIndex;
     const coords = this.state.pickedCenterCoords;
+    const isGateMode = this.state.pickingGateMode;
     if (idx === null || !coords) {
       this._exitCenterPinMode();
+      return;
+    }
+
+    if (isGateMode) {
+      const wp = this.state.waypoints[idx];
+      wp.centerLat = wp.centerLat ?? wp.lat;
+      wp.centerLng = wp.centerLng ?? wp.lng;
+      wp.entranceLat = coords.lat;
+      wp.entranceLng = coords.lng;
+      wp.entranceLabel = '自訂大門／閘口';
+      wp.usingEntrance = true;
+      wp.lat = coords.lat;
+      wp.lng = coords.lng;
+      this._exitCenterPinMode();
+      this._updateEntranceBadgeUI();
+      this.showToast(`🚪 已更新「${wp.name}」大門位置，重新規劃路線`);
+      if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
       return;
     }
 
@@ -856,6 +985,11 @@ class CyclePilotApp {
       name,
       lat: coords.lat,
       lng: coords.lng,
+      centerLat: coords.lat,
+      centerLng: coords.lng,
+      entranceLat: null,
+      entranceLng: null,
+      usingEntrance: false,
       isGps: false
     };
     this._saveRecentSearch({ name, sub: '地圖選點', lat: coords.lat, lng: coords.lng, category: 'landmark' });
@@ -946,6 +1080,8 @@ class CyclePilotApp {
       )
       .join('');
 
+    this._updateEntranceBadgeUI();
+
     this.dom.stepsCountBadge.textContent = `${route.steps.length} 步`;
     this.dom.stepsList.innerHTML = route.steps
       .map(
@@ -993,17 +1129,14 @@ class CyclePilotApp {
     this.dom.btnViewMode.classList.add('active');
     this.dom.viewModeLabel.textContent = '3D';
 
-    const wakeOk = await this.voice.requestWakeLock();
-    this.dom.navWakelockStatus.textContent = wakeOk ? '🔆 螢幕常亮保護中' : 'ℹ️ 瀏覽器未支援常亮鎖';
-
+    // Synchronously unlock mobile audio autoplay on click BEFORE any await!
     const firstStep = route.steps[0];
     this._updateNavBanner(firstStep, route.steps[1], firstStep?.distanceMeters || 0);
-
     const destName = route.waypoints[route.waypoints.length - 1]?.name || '目的地';
-    this.voice.speak(
-      `${simulate ? '開始模擬單車導航' : '開始單車導航'}，前往${destName}。${firstStep?.instruction || ''}`,
-      { key: 'nav-start', force: true }
-    );
+    this.voice.unlockAndAnnounceStart(`前往${destName}。${firstStep?.instruction || ''}`);
+
+    const wakeOk = await this.voice.requestWakeLock();
+    this.dom.navWakelockStatus.textContent = wakeOk ? '🔆 螢幕常亮保護中' : 'ℹ️ 瀏覽器未支援常亮鎖';
 
     if (simulate) {
       this._startSimulationLoop(route);
@@ -1089,12 +1222,12 @@ class CyclePilotApp {
 
       if (traveled >= totalMeters) {
         const destName = route.waypoints[route.waypoints.length - 1]?.name || '目的地';
-        this.voice.speak(`已到達終點${destName}，模擬導航完成。`, {
+        this.voice.speak(`已經到達目的地${destName}大門附近，模擬導航完成。`, {
           key: 'arrived-final',
           force: true,
           vibrate: [150, 80, 150, 80, 200]
         });
-        this.showToast(`🏁 已到達終點：${destName}`);
+        this.showToast(`🏁 已經到達目的地大門附近：${destName}`);
         setTimeout(() => {
           if (this.state.isSimulating) this.stopNavigation();
         }, 2500);
@@ -1147,7 +1280,11 @@ class CyclePilotApp {
       const hKey = `${hazard.title}_${Math.round(lat * 1000)}_${Math.round(lng * 1000)}`;
       if (!this.state.announcedHazards.has(hKey)) {
         this.state.announcedHazards.add(hKey);
-        this.voice.speak(`請注意，前方 ${hazard.distance} 米${hazard.title}`, {
+        const cantoneseHazard =
+          hazard.kind === 'ramp'
+            ? `前面 ${hazard.distance} 米設有單車斜道，請減慢車速。`
+            : `前面係落車推車位，請小心行人。`;
+        this.voice.speak(cantoneseHazard, {
           key: hKey,
           vibrate: [180, 60, 180]
         });

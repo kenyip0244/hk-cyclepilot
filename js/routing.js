@@ -32,6 +32,12 @@ export const HK_PRESET_PLACES = [
 ];
 
 const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v1';
+const ENTRANCE_CACHE_KEY = 'hkcp_entrance_cache_v1';
+const ENTRANCE_OVERPASS_MIRRORS = [
+  { url: 'https://overpass-api.de/api/interpreter', timeoutMs: 4500 },
+  { url: 'https://overpass.kumi.systems/api/interpreter', timeoutMs: 4500 },
+  { url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', timeoutMs: 7000 }
+];
 let lastNominatimTime = 0;
 
 // Cached spatial index & A* graph built from loaded cycleways
@@ -189,6 +195,150 @@ export async function reverseGeocodeHK(lat, lng) {
   } catch (_) {
     return `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
   }
+}
+
+/**
+ * Entrance-First Lookup:
+ * Search within 100m of a building/estate destination for OSM `entrance=main`, `entrance=yes`,
+ * `barrier=gate`, or nearest `amenity=bicycle_parking` (including IndexedDB parking cache).
+ * Prefers main entrances facing the nearest cycleway/road edge so cyclists don't get routed into inner courtyards.
+ */
+export async function findBuildingMainEntrance(lat, lng, options = {}) {
+  const { parkingGeoJSON = null, officialTracksGeoJSON = null } = options;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { found: false };
+
+  const cacheKey = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
+  let cache = {};
+  try {
+    cache = JSON.parse(localStorage.getItem(ENTRANCE_CACHE_KEY) || '{}');
+    if (cache[cacheKey] && Date.now() - cache[cacheKey].ts < 1000 * 60 * 60 * 24) {
+      return cache[cacheKey].result;
+    }
+  } catch (_) {
+    cache = {};
+  }
+
+  const candidates = [];
+
+  // 1. Query Overpass within 100m for main entrances, gates & bike parking
+  const query = `
+[out:json][timeout:10];
+(
+  node["entrance"="main"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
+  node["entrance"="yes"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
+  node["barrier"="gate"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
+  node["amenity"="bicycle_parking"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
+);
+out body;
+`;
+
+  for (const mirror of ENTRANCE_OVERPASS_MIRRORS) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), mirror.timeoutMs);
+      const res = await fetch(mirror.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', Accept: 'application/json' },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const text = await res.text();
+      if (!text.trim().startsWith('{')) continue;
+      const json = JSON.parse(text);
+      if (Array.isArray(json.elements)) {
+        for (const el of json.elements) {
+          if (!Number.isFinite(el.lat) || !Number.isFinite(el.lon)) continue;
+          const tags = el.tags || {};
+          let kind = 'gate';
+          let baseScore = 55;
+          let label = '屋苑／大廈閘口';
+          if (tags.entrance === 'main') {
+            kind = 'main';
+            baseScore = 100;
+            label = tags['name:zh'] || tags.name || '屋苑／大廈正門';
+          } else if (tags.entrance === 'yes') {
+            kind = 'entrance';
+            baseScore = 75;
+            label = tags['name:zh'] || tags.name || '屋苑／大廈出入口';
+          } else if (tags.amenity === 'bicycle_parking') {
+            kind = 'parking';
+            baseScore = 40;
+            label = tags['name:zh'] || tags.name || '最近單車泊位入口';
+          }
+          candidates.push({ lat: el.lat, lng: el.lon, kind, baseScore, label });
+        }
+        break;
+      }
+    } catch (_) {
+      // Try next mirror
+    }
+  }
+
+  // 2. Also include local IndexedDB bicycle parking points within 85m as fallback entrance anchor
+  if (parkingGeoJSON && Array.isArray(parkingGeoJSON.features)) {
+    for (const f of parkingGeoJSON.features) {
+      if (f.geometry?.type !== 'Point') continue;
+      const [pLng, pLat] = f.geometry.coordinates;
+      const d = haversineMeters(lat, lng, pLat, pLng);
+      if (d <= 85 && d >= 6) {
+        candidates.push({
+          lat: pLat,
+          lng: pLng,
+          kind: 'parking',
+          baseScore: 38,
+          label: f.properties?.name || '大門旁單車泊位'
+        });
+      }
+    }
+  }
+
+  let result = { found: false };
+  if (candidates.length > 0) {
+    const indexedTracks = extractLineFeaturesWithBBox(officialTracksGeoJSON);
+    let best = null;
+    let bestTotalScore = -Infinity;
+
+    for (const c of candidates) {
+      const distCenter = haversineMeters(lat, lng, c.lat, c.lng);
+      // Prefer entrances closer to a cycleway (outer edge rather than inner courtyard)
+      const snap = snapPointToCycleway(c, indexedTracks, 200);
+      const cycleBonus = snap.snapped ? Math.max(0, 25 - snap.snapDistMeters * 0.12) : 0;
+      const distPenalty = distCenter * 0.15;
+      const totalScore = c.baseScore + cycleBonus - distPenalty;
+
+      if (totalScore > bestTotalScore) {
+        bestTotalScore = totalScore;
+        best = { ...c, distFromCenter: Math.round(distCenter) };
+      }
+    }
+
+    if (best) {
+      result = {
+        found: true,
+        lat: best.lat,
+        lng: best.lng,
+        kind: best.kind,
+        label: best.label,
+        distFromCenter: best.distFromCenter
+      };
+      console.log(
+        `[HK CyclePilot] 🚪 已自動對齊大門（${best.label}，距中心點 ${best.distFromCenter}m）`
+      );
+    }
+  }
+
+  cache[cacheKey] = { ts: Date.now(), result };
+  try {
+    const keys = Object.keys(cache);
+    if (keys.length > 50) delete cache[keys[0]];
+    localStorage.setItem(ENTRANCE_CACHE_KEY, JSON.stringify(cache));
+  } catch (_) {
+    // Ignore
+  }
+
+  return result;
 }
 
 /* ============================================================================
@@ -604,7 +754,7 @@ function buildStepsFromCyclewayCoords(coords, legIdx, totalLegs, waypointNames) 
     if (Math.abs(delta) >= 48) {
       steps[steps.length - 1].distanceMeters = Math.round(accumDist);
       const modifier = delta < -95 ? 'sharp left' : delta < 0 ? 'left' : delta > 95 ? 'sharp right' : 'right';
-      const action = delta < 0 ? '左轉沿單車徑前行' : '右轉沿單車徑前行';
+      const action = delta < 0 ? '轉左沿單車徑行' : '轉右沿單車徑行';
       const vis = getManeuverVisual('turn', modifier);
       steps.push({
         legIndex: legIdx,
@@ -636,7 +786,10 @@ function buildStepsFromCyclewayCoords(coords, legIdx, totalLegs, waypointNames) 
   const arriveVisual = getManeuverVisual('arrive', 'straight');
   steps.push({
     legIndex: legIdx,
-    instruction: legIdx < totalLegs - 1 ? `到達中途點 ${legIdx + 1}：${targetName}` : `到達終點：${targetName}`,
+    instruction:
+      legIdx < totalLegs - 1
+        ? `已經到達中途點 ${legIdx + 1}：${targetName}`
+        : `已經到達目的地大門附近：${targetName}`,
     roadName: targetName,
     distanceMeters: 0,
     type: 'arrive',
@@ -698,20 +851,20 @@ function mapValhallaManeuver(valhallaType) {
     case 6:
       return { type: 'arrive', modifier: 'straight', action: '到達' };
     case 9:
-      return { type: 'turn', modifier: 'slight right', action: '靠右行駛' };
+      return { type: 'turn', modifier: 'slight right', action: '靠右行' };
     case 10:
-      return { type: 'turn', modifier: 'right', action: '右轉' };
+      return { type: 'turn', modifier: 'right', action: '轉右' };
     case 11:
-      return { type: 'turn', modifier: 'sharp right', action: '急右轉' };
+      return { type: 'turn', modifier: 'sharp right', action: '急轉右' };
     case 12:
     case 13:
       return { type: 'turn', modifier: 'uturn', action: '掉頭' };
     case 14:
-      return { type: 'turn', modifier: 'sharp left', action: '急左轉' };
+      return { type: 'turn', modifier: 'sharp left', action: '急轉左' };
     case 15:
-      return { type: 'turn', modifier: 'left', action: '左轉' };
+      return { type: 'turn', modifier: 'left', action: '轉左' };
     case 16:
-      return { type: 'turn', modifier: 'slight left', action: '靠左行駛' };
+      return { type: 'turn', modifier: 'slight left', action: '靠左行' };
     case 26:
     case 27:
       return { type: 'roundabout', modifier: 'straight', action: '駛入迴旋處' };
@@ -764,10 +917,15 @@ async function fetchValhallaLeg(fromPt, toPt, mode, legIdx, totalLegs, waypointN
     let instruction = '';
     if (mapped.type === 'arrive') {
       const targetName =
-        waypointNames[legIdx + 1] || (legIdx === totalLegs - 1 ? '終點' : `中途點 ${legIdx + 1}`);
-      instruction = legIdx < totalLegs - 1 ? `到達中途點 ${legIdx + 1}：${targetName}` : `到達終點：${targetName}`;
+        waypointNames[legIdx + 1] || (legIdx === totalLegs - 1 ? '目的地' : `中途點 ${legIdx + 1}`);
+      instruction =
+        legIdx < totalLegs - 1
+          ? `已經到達中途點 ${legIdx + 1}：${targetName}`
+          : `已經到達目的地大門附近：${targetName}`;
     } else if (mapped.type === 'depart') {
-      instruction = street ? `出發，沿「${street}」前行` : '出發，沿單車徑前行';
+      instruction = street ? `出發，沿「${street}」行` : '出發，沿單車徑行';
+    } else if (mapped.modifier === 'straight') {
+      instruction = street ? `沿「${street}」繼續直行` : '沿單車徑繼續直行';
     } else {
       instruction = street ? `${mapped.action}入「${street}」` : `${mapped.action}沿單車徑`;
     }

@@ -1,15 +1,20 @@
 /**
- * HK CyclePilot — Voice, Vibration & Screen Wake Lock Module
- * - Web Speech API prioritizing zh-HK Cantonese
- * - Vibration API for turn/hazard tactile feedback
- * - Screen Wake Lock API with visibilitychange auto-reacquire
+ * HK CyclePilot — Strict zh-HK Cantonese TTS, Vibration & Screen Wake Lock Module
+ * - Strictly locks to Hong Kong Cantonese voices (zh-HK / yue / Cantonese / Hong Kong / 廣東話 / 粵語)
+ * - NEVER falls back to zh-CN (Mandarin) or zh-TW (Taiwanese Mandarin) voice engines
+ * - Unlocks mobile browser audio autoplay immediately on user tap
  */
 
 export class VoiceController {
-  constructor() {
+  constructor(callbacks = {}) {
+    this.callbacks = callbacks;
     this.voiceEnabled = true;
     this.vibrateEnabled = true;
     this.preferredVoice = null;
+    this.hasCantoneseVoice = false;
+    this.voicesChecked = false;
+    this.warnedMissingVoice = false;
+
     this.wakeLock = null;
     this.wakeLockWanted = false;
     this.lastSpokenKey = '';
@@ -22,21 +27,45 @@ export class VoiceController {
   _initVoices() {
     if (!('speechSynthesis' in window)) return;
 
-    const pickBestVoice = () => {
+    const pickStrictCantoneseVoice = () => {
       const voices = window.speechSynthesis.getVoices();
       if (!voices || voices.length === 0) return;
 
-      // Priority: zh-HK Cantonese > yue > zh-TW > zh-CN > any zh
-      this.preferredVoice =
-        voices.find((v) => /zh[-_]HK/i.test(v.lang)) ||
-        voices.find((v) => /yue/i.test(v.lang) || /cantonese|hong kong|粵|香港/i.test(v.name)) ||
-        voices.find((v) => /zh[-_]TW/i.test(v.lang)) ||
-        voices.find((v) => /zh/i.test(v.lang)) ||
-        voices[0];
+      this.voicesChecked = true;
+
+      // Priority 1: Exact zh-HK
+      // Priority 2: yue / yue-HK
+      // Priority 3: Voice name explicitly indicates Cantonese / Hong Kong / 廣東話 / 粵語
+      // Strictly EXCLUDE zh-CN (Putonghua) and zh-TW (Taiwanese Mandarin)
+      const isMandarin = (v) =>
+        /^zh[-_](CN|TW|SG|Hans)/i.test(v.lang || '') &&
+        !/cantonese|hong kong|廣東話|粵語|香港/i.test(v.name || '');
+
+      const exactZhHK = voices.find((v) => /^zh[-_]HK$/i.test(v.lang || '') && !isMandarin(v));
+      const yueVoice = voices.find((v) => /^yue/i.test(v.lang || '') && !isMandarin(v));
+      const namedCantonese = voices.find(
+        (v) => /cantonese|hong kong|廣東話|粵語|香港/i.test(v.name || '') && !isMandarin(v)
+      );
+
+      this.preferredVoice = exactZhHK || yueVoice || namedCantonese || null;
+      this.hasCantoneseVoice = Boolean(this.preferredVoice);
+
+      if (this.preferredVoice) {
+        console.log(
+          `[HK CyclePilot Voice] 已鎖定純正廣東話語音：${this.preferredVoice.name} (${this.preferredVoice.lang})`
+        );
+      } else {
+        console.warn('[HK CyclePilot Voice] 本機未偵測到廣東話語音包，將強制以 lang="zh-HK" 輸出');
+      }
+
+      this.callbacks.onVoiceStatus?.({
+        hasCantoneseVoice: this.hasCantoneseVoice,
+        voiceName: this.preferredVoice?.name || null
+      });
     };
 
-    pickBestVoice();
-    window.speechSynthesis.onvoiceschanged = pickBestVoice;
+    pickStrictCantoneseVoice();
+    window.speechSynthesis.onvoiceschanged = pickStrictCantoneseVoice;
   }
 
   _bindVisibilityListener() {
@@ -70,7 +99,20 @@ export class VoiceController {
   }
 
   /**
-   * Speak Cantonese navigation prompt with optional dedup key & vibration.
+   * Synchronously unlock mobile Safari/Chrome Web Speech autoplay on user button tap
+   * and announce navigation start in authentic HK Cantonese.
+   */
+  unlockAndAnnounceStart(extraText = '') {
+    const msg = extraText ? `廣東話語音導航開始。${extraText}` : '廣東話語音導航開始';
+    this.speak(msg, { key: 'nav-unlock-' + Date.now(), force: true, vibrate: [120, 60, 120] });
+    if (this.voicesChecked && !this.hasCantoneseVoice && !this.warnedMissingVoice) {
+      this.warnedMissingVoice = true;
+      this.callbacks.onMissingCantonese?.();
+    }
+  }
+
+  /**
+   * Speak authentic HK Cantonese navigation prompt with strict zh-HK language lock.
    * @param {string} text
    * @param {{ key?: string, force?: boolean, vibrate?: number[] | false }} opts
    */
@@ -96,11 +138,12 @@ export class VoiceController {
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = this.preferredVoice?.lang || 'zh-HK';
+      // Strictly force zh-HK regardless of system locale (never zh-CN / zh-TW)
+      utter.lang = 'zh-HK';
       if (this.preferredVoice) {
         utter.voice = this.preferredVoice;
       }
-      utter.rate = 1.05;
+      utter.rate = 1.04;
       utter.pitch = 1.0;
       utter.volume = 1.0;
       window.speechSynthesis.speak(utter);
@@ -112,11 +155,14 @@ export class VoiceController {
   }
 
   testCantonese() {
-    this.speak('前方 50 米左轉入創新路單車徑，請注意前方推車位。', {
+    this.speak('前方 50 米轉左入創新路單車徑，前面係落車推車位，請小心行人。', {
       key: 'test-' + Date.now(),
       force: true,
       vibrate: [100, 50, 100]
     });
+    if (this.voicesChecked && !this.hasCantoneseVoice) {
+      this.callbacks.onMissingCantonese?.();
+    }
   }
 
   async requestWakeLock() {

@@ -16,7 +16,7 @@
 
   <!-- MapLibre GL JS 4.7.1 -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="./css/style.css?v=7" />
+  <link rel="stylesheet" href="./css/style.css?v=8" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -213,6 +213,16 @@
 
           <div id="segment-pills" class="segment-pills"></div>
 
+          <!-- Entrance-First Routing Status & Manual Adjust Gate Button -->
+          <div id="entrance-bar" class="entrance-bar">
+            <button id="btn-toggle-entrance" class="entrance-badge-btn hidden" type="button" title="切換大門入口或建築物中心點">
+              🚪 已自動對齊屋苑／大廈大門（點擊切回中心點）
+            </button>
+            <button id="btn-adjust-gate" class="btn-adjust-gate" type="button" title="拖動準星精準對準正門／閘口／泊位">
+              🚪 微調大門
+            </button>
+          </div>
+
           <div class="cta-row">
             <button id="btn-start-nav" class="btn-start-nav" type="button">▶ 開始語音導航</button>
             <button id="btn-sim-nav" class="btn-sim-nav" type="button" title="室內模擬沿線騎行測試">🎮 模擬導航</button>
@@ -351,7 +361,7 @@
           <div class="setting-item setting-toggle-row">
             <div>
               <strong>粵語語音播報（zh-HK）</strong>
-              <p class="setting-desc">接近轉彎 50 米及推車區自動播報</p>
+              <p class="setting-desc" id="settings-voice-status">強制鎖定純正香港廣東話語音引擎</p>
             </div>
             <input id="toggle-voice-setting" type="checkbox" checked class="switch-input" />
           </div>
@@ -380,6 +390,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
   <!-- App Modules (ES6) -->
-  <script type="module" src="./js/app.js?v=7"></script>
+  <script type="module" src="./js/app.js?v=8"></script>
 </body>
 </html>
