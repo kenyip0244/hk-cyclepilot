@@ -8,11 +8,10 @@
 
 import { CycleMapEngine, clearAllGeoCaches, SEVEN_DAYS_MS } from './map.js';
 import {
-  HK_PRESET_PLACES,
+  HK_QUICK_SUGGESTIONS,
   searchHKPlaces,
   reverseGeocodeHK,
-  findBuildingMainEntrance,
-  sanitizeNonHighwayPoint,
+  resolveUniversalGateLocation,
   calculateMultiWaypointRoute,
   haversineMeters,
   computeBearing,
@@ -212,25 +211,39 @@ class CyclePilotApp {
       onSyncProgress: (info) => this._handleSyncProgress(info),
       onStatusUpdate: (stats) => this._handleDataStatusUpdate(stats),
       onQuickAction: async (action, payload) => {
-        const name = payload.name || (await reverseGeocodeHK(payload.lat, payload.lng));
+        const resolved = await resolveUniversalGateLocation(payload.lat, payload.lng, {
+          officialTracksGeoJSON: this.mapEngine?.officialTracksGeoJSON,
+          sharedTracksGeoJSON: this.mapEngine?.osmSharedGeoJSON
+        });
+        if (resolved.clampedFromWater) {
+          this.showToast('🌊 該位置位於水域或無道路區域，已自動吸附至最近岸邊單車徑');
+        }
+        const name = payload.name || (await reverseGeocodeHK(resolved.lat, resolved.lng));
         if (action === 'set_dest') {
           const endIdx = this.state.waypoints.length - 1;
           this.state.waypoints[endIdx] = {
             ...this.state.waypoints[endIdx],
             name,
-            lat: payload.lat,
-            lng: payload.lng,
+            lat: resolved.lat,
+            lng: resolved.lng,
+            centerLat: payload.lat,
+            centerLng: payload.lng,
+            entranceLat: resolved.aligned ? resolved.lat : null,
+            entranceLng: resolved.aligned ? resolved.lng : null,
+            usingEntrance: resolved.aligned,
+            entranceLabel: resolved.label,
             isGps: false
           };
           this._renderWaypoints();
+          this._updateEntranceBadgeUI();
           this.calculateAndDisplayRoute();
         } else if (action === 'add_mid') {
           const insertIdx = Math.max(1, this.state.waypoints.length - 1);
           this.state.waypoints.splice(insertIdx, 0, {
             id: this._uid(),
             name,
-            lat: payload.lat,
-            lng: payload.lng,
+            lat: resolved.lat,
+            lng: resolved.lng,
             isGps: false
           });
           this._renderWaypoints();
@@ -407,39 +420,40 @@ class CyclePilotApp {
       });
     });
 
-    // Quick Destination Chips (with automatic Entrance-First lookup)
+    // Quick Destination Chips -> dynamically resolve via Nominatim + Universal Spatial Pipeline
     this.dom.quickChips.forEach((chip) => {
       chip.addEventListener('click', async () => {
-        const lat = parseFloat(chip.dataset.lat);
-        const lng = parseFloat(chip.dataset.lng);
-        const name = chip.dataset.name;
+        const query = chip.dataset.query || chip.textContent.trim();
+        this.showToast(`🔍 正在定位「${query}」大門…`);
+        const results = await searchHKPlaces(query);
+        if (!results || results.length === 0) {
+          this.showToast(`找不到「${query}」，請重試`);
+          return;
+        }
+        const first = results[0];
         const last = this.state.waypoints.length - 1;
-        this.state.waypoints[last] = {
-          ...this.state.waypoints[last],
-          name,
-          lat,
-          lng,
-          centerLat: lat,
-          centerLng: lng,
-          entranceLat: null,
-          entranceLng: null,
-          usingEntrance: false,
-          isGps: false
-        };
-        this._renderWaypoints();
-        await this._alignWaypointToEntranceIfNeeded(last);
-        this.calculateAndDisplayRoute();
+        await this._applyResolvedPlaceToWaypoint(last, { ...first, name: chip.dataset.name || first.name });
+        if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
       });
     });
 
-    // Quick Demo Multi-Waypoint Route (Verified Gate Coordinates: 科學園 1W → 逸瓏灣 → 大埔海濱公園)
-    this.dom.btnQuickDemoRoute.addEventListener('click', () => {
+    // Quick Demo Route -> resolves Science Park & Tai Po Waterfront dynamically via Universal Pipeline
+    this.dom.btnQuickDemoRoute.addEventListener('click', async () => {
+      this.showToast('🔍 正在定位示範路線大門…');
+      const [sRes, dRes] = await Promise.all([
+        searchHKPlaces('香港科學園 1W'),
+        searchHKPlaces('大埔海濱公園')
+      ]);
+      if (!sRes?.[0] || !dRes?.[0]) {
+        this.showToast('示範地點搜尋失敗，請檢查網絡');
+        return;
+      }
       this.state.waypoints = [
-        { id: this._uid(), name: '香港科學園 1W 大樓', lat: 22.4243, lng: 114.2125, centerLat: 22.4243, centerLng: 114.2125, entranceLat: 22.4243, entranceLng: 114.2125, usingEntrance: true, isGps: false },
-        { id: this._uid(), name: '逸瓏灣 I / II (Mayfair by the Sea I / II)', lat: 22.4326, lng: 114.2052, centerLat: 22.4326, centerLng: 114.2052, entranceLat: 22.4326, entranceLng: 114.2052, usingEntrance: true, isGps: false },
-        { id: this._uid(), name: '大埔海濱公園（單車亭）', lat: 22.4508, lng: 114.1785, centerLat: 22.4508, centerLng: 114.1785, entranceLat: 22.4508, entranceLng: 114.1785, usingEntrance: true, entranceLabel: '已驗證正門／單車亭', isGps: false }
+        { id: this._uid(), name: '香港科學園 1W 大樓', lat: sRes[0].lat, lng: sRes[0].lng, isGps: false },
+        { id: this._uid(), name: '大埔海濱公園', lat: dRes[0].lat, lng: dRes[0].lng, isGps: false }
       ];
-      this._renderWaypoints();
+      await this._applyResolvedPlaceToWaypoint(0, { ...sRes[0], name: '香港科學園 1W 大樓' });
+      await this._applyResolvedPlaceToWaypoint(1, { ...dRes[0], name: '大埔海濱公園' });
       this.calculateAndDisplayRoute();
     });
 
@@ -759,12 +773,12 @@ class CyclePilotApp {
     const area = this.dom.searchResultsArea;
     area.innerHTML = '';
 
-    // 1. Popular HK Cycling Hotspots
+    // 1. Popular HK Cycling Hotspots (Query-only -> runs live Nominatim + Universal Spatial Pipeline)
     const hotHeader = document.createElement('div');
     hotHeader.className = 'search-section-header';
     hotHeader.innerHTML = '<span>⭐ 常用單車熱點</span>';
     area.appendChild(hotHeader);
-    area.appendChild(this._buildPlaceListElement(HK_PRESET_PLACES, false));
+    area.appendChild(this._buildPlaceListElement(HK_QUICK_SUGGESTIONS, false));
 
     // 2. Recent Searches
     const recents = this._getRecentSearches();
@@ -834,38 +848,26 @@ class CyclePilotApp {
     const idx = this.state.searchTargetIdx;
     if (idx === null) return;
 
-    // Guard against coordinates accidentally falling on Tolo Highway / expressways
-    const safePt = place.verifiedGate
-      ? { lat: place.lat, lng: place.lng, shifted: false }
-      : sanitizeNonHighwayPoint(place.lat, place.lng, this.mapEngine?.officialTracksGeoJSON);
+    // If user tapped a query-only hotspot suggestion, resolve via Nominatim first
+    let targetPlace = place;
+    if (!Number.isFinite(place.lat) && place.query) {
+      this.dom.searchResultsArea.innerHTML = `<div class="search-loading-state">🔍 正在定位「${this._escapeHtml(place.name)}」建築物大門…</div>`;
+      const found = await searchHKPlaces(place.query);
+      if (!found || found.length === 0) {
+        this.showToast(`找不到「${place.name}」，請嘗試其他關鍵字`);
+        this._renderSearchDefaultLists();
+        return;
+      }
+      targetPlace = { ...found[0], name: place.name };
+    }
 
-    this.state.waypoints[idx] = {
-      ...this.state.waypoints[idx],
-      name: place.name,
-      lat: safePt.lat,
-      lng: safePt.lng,
-      centerLat: safePt.lat,
-      centerLng: safePt.lng,
-      entranceLat: place.verifiedGate ? safePt.lat : null,
-      entranceLng: place.verifiedGate ? safePt.lng : null,
-      usingEntrance: Boolean(place.verifiedGate),
-      entranceLabel: place.verifiedGate ? '已驗證屋苑／大廈正門' : '',
-      isGps: false
-    };
-    this._saveRecentSearch({ ...place, lat: safePt.lat, lng: safePt.lng });
     this._closeSearchOverlay();
-    this._renderWaypoints();
-
-    if (safePt.shifted) {
-      this.showToast('🚫 已自動避開高速公路，對齊至海濱單車徑入口');
-    }
-
-    // For non-verified search results, automatically look up OSM main entrance / gate within 100m
-    if (idx > 0 && !place.verifiedGate) {
-      await this._alignWaypointToEntranceIfNeeded(idx);
-    } else {
-      this._updateEntranceBadgeUI();
-    }
+    await this._applyResolvedPlaceToWaypoint(idx, targetPlace);
+    this._saveRecentSearch({
+      ...targetPlace,
+      lat: this.state.waypoints[idx].lat,
+      lng: this.state.waypoints[idx].lng
+    });
 
     if (this._hasValidEndpoints()) {
       this.calculateAndDisplayRoute();
@@ -874,29 +876,38 @@ class CyclePilotApp {
     }
   }
 
-  async _alignWaypointToEntranceIfNeeded(wpIdx) {
-    const wp = this.state.waypoints[wpIdx];
-    if (!wp || wp.isGps || !Number.isFinite(wp.lat)) return;
-
-    const ent = await findBuildingMainEntrance(wp.lat, wp.lng, {
-      parkingGeoJSON: this.mapEngine?.parkingGeoJSON,
-      officialTracksGeoJSON: this.mapEngine?.officialTracksGeoJSON
+  /**
+   * Run Universal 4-Step Spatial Pipeline (OSM Entrance / Building Edge / Anti-Ocean & Anti-Highway Clamp)
+   * on ANY selected waypoint across Hong Kong.
+   */
+  async _applyResolvedPlaceToWaypoint(wpIdx, place) {
+    const resolved = await resolveUniversalGateLocation(place.lat, place.lng, {
+      officialTracksGeoJSON: this.mapEngine?.officialTracksGeoJSON,
+      sharedTracksGeoJSON: this.mapEngine?.osmSharedGeoJSON
     });
 
-    if (ent && ent.found) {
-      wp.centerLat = wp.centerLat ?? wp.lat;
-      wp.centerLng = wp.centerLng ?? wp.lng;
-      wp.entranceLat = ent.lat;
-      wp.entranceLng = ent.lng;
-      wp.entranceLabel = ent.label;
-      wp.usingEntrance = true;
-      wp.lat = ent.lat;
-      wp.lng = ent.lng;
-      if (wpIdx === this.state.waypoints.length - 1) {
-        this.showToast(`🚪 已自動對齊「${wp.name}」大門入口`);
-      }
-    }
+    this.state.waypoints[wpIdx] = {
+      ...this.state.waypoints[wpIdx],
+      name: place.name,
+      lat: resolved.lat,
+      lng: resolved.lng,
+      centerLat: place.lat,
+      centerLng: place.lng,
+      entranceLat: resolved.aligned ? resolved.lat : null,
+      entranceLng: resolved.aligned ? resolved.lng : null,
+      usingEntrance: resolved.aligned,
+      entranceLabel: resolved.label || '',
+      isGps: false
+    };
+
+    this._renderWaypoints();
     this._updateEntranceBadgeUI();
+
+    if (resolved.clampedFromWater) {
+      this.showToast('🌊 該位置位於水域或無道路區域，已自動吸附至最近岸邊單車徑');
+    } else if (resolved.aligned && wpIdx === this.state.waypoints.length - 1) {
+      this.showToast(`🚪 已自動對齊「${place.name}」${resolved.label || '臨路大門'}`);
+    }
   }
 
   _updateEntranceBadgeUI() {
@@ -967,7 +978,7 @@ class CyclePilotApp {
     }, 350);
   }
 
-  _confirmCenterPin() {
+  async _confirmCenterPin() {
     const idx = this.state.pickingIndex;
     const coords = this.state.pickedCenterCoords;
     const isGateMode = this.state.pickingGateMode;
@@ -976,40 +987,55 @@ class CyclePilotApp {
       return;
     }
 
+    // Apply Universal Anti-Ocean & Anti-Highway Land Clamp to manual crosshair pins too!
+    const resolved = await resolveUniversalGateLocation(coords.lat, coords.lng, {
+      officialTracksGeoJSON: this.mapEngine?.officialTracksGeoJSON,
+      sharedTracksGeoJSON: this.mapEngine?.osmSharedGeoJSON
+    });
+    const finalLat = resolved.clampedFromWater ? resolved.lat : coords.lat;
+    const finalLng = resolved.clampedFromWater ? resolved.lng : coords.lng;
+
+    if (resolved.clampedFromWater) {
+      this.showToast('🌊 該位置位於水域或無道路區域，已自動吸附至最近岸邊單車徑');
+    }
+
     if (isGateMode) {
       const wp = this.state.waypoints[idx];
       wp.centerLat = wp.centerLat ?? wp.lat;
       wp.centerLng = wp.centerLng ?? wp.lng;
-      wp.entranceLat = coords.lat;
-      wp.entranceLng = coords.lng;
-      wp.entranceLabel = '自訂大門／閘口';
+      wp.entranceLat = finalLat;
+      wp.entranceLng = finalLng;
+      wp.entranceLabel = resolved.clampedFromWater ? '最近岸邊單車徑' : '自訂大門／閘口';
       wp.usingEntrance = true;
-      wp.lat = coords.lat;
-      wp.lng = coords.lng;
+      wp.lat = finalLat;
+      wp.lng = finalLng;
       this._exitCenterPinMode();
       this._updateEntranceBadgeUI();
-      this.showToast(`🚪 已更新「${wp.name}」大門位置，重新規劃路線`);
+      if (!resolved.clampedFromWater) {
+        this.showToast(`🚪 已更新「${wp.name}」大門位置，重新規劃路線`);
+      }
       if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
       return;
     }
 
-    const name = this.state.pickedCenterName || `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
+    const name = this.state.pickedCenterName || `${finalLat.toFixed(4)}, ${finalLng.toFixed(4)}`;
     this.state.waypoints[idx] = {
       ...this.state.waypoints[idx],
       name,
-      lat: coords.lat,
-      lng: coords.lng,
+      lat: finalLat,
+      lng: finalLng,
       centerLat: coords.lat,
       centerLng: coords.lng,
-      entranceLat: null,
-      entranceLng: null,
-      usingEntrance: false,
+      entranceLat: resolved.aligned ? finalLat : null,
+      entranceLng: resolved.aligned ? finalLng : null,
+      usingEntrance: resolved.aligned,
+      entranceLabel: resolved.label || '',
       isGps: false
     };
-    this._saveRecentSearch({ name, sub: '地圖選點', lat: coords.lat, lng: coords.lng, category: 'landmark' });
+    this._saveRecentSearch({ name, sub: '地圖選點', lat: finalLat, lng: finalLng, category: 'landmark' });
     this._exitCenterPinMode();
     this._renderWaypoints();
-    this.showToast(`已選定：${name}`);
+    if (!resolved.clampedFromWater) this.showToast(`已選定：${name}`);
     if (this._hasValidEndpoints()) this.calculateAndDisplayRoute();
   }
 

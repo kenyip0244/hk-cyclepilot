@@ -8,93 +8,30 @@
  * - Real Segment-by-Segment Cycleway Coverage (turf.pointToLineDistance <= 12m) + Road Warning Segments
  */
 
-export const HK_PRESET_PLACES = [
-  { name: '逸瓏灣 I / II (Mayfair by the Sea I / II)', sub: '白石角科進路／海濱單車徑正門閘口', lat: 22.4326, lng: 114.2052, category: 'estate', verifiedGate: true, keywords: ['逸瓏灣', 'mayfair', 'mayfair by the sea'] },
-  { name: '海日灣 (CENTRA HORIZON)', sub: '白石角科進路正門入口', lat: 22.4304, lng: 114.2068, category: 'estate', verifiedGate: true, keywords: ['海日灣', 'centra horizon'] },
-  { name: '海日灣 II (CENTRA HORIZON II)', sub: '白石角創新路／科進路交界入口', lat: 22.4293, lng: 114.2058, category: 'estate', verifiedGate: true, keywords: ['海日灣二期', '海日灣 ii', '海日灣2', 'centra horizon ii'] },
-  { name: '嘉熙 (SOLARIA)', sub: '白石角創新路正門閘口', lat: 22.4278, lng: 114.2072, category: 'estate', verifiedGate: true, keywords: ['嘉熙', 'solaria'] },
-  { name: '朗濤 (ONTOLO)', sub: '白石角科研路／海濱單車徑入口', lat: 22.4342, lng: 114.2035, category: 'estate', verifiedGate: true, keywords: ['朗濤', 'ontolo'] },
-  { name: '天賦海灣 (Providence Bay)', sub: '白石角科進路正門閘口', lat: 22.4355, lng: 114.2018, category: 'estate', verifiedGate: true, keywords: ['天賦海灣', 'providence bay', 'providence'] },
-  { name: '雲滙 (St Martin)', sub: '白石角科進路正門入口', lat: 22.4316, lng: 114.2032, category: 'estate', verifiedGate: true, keywords: ['雲滙', '雲匯', 'st martin'] },
-  { name: '香港科學園 1W 大樓', sub: '科技大道西／海濱單車徑入口', lat: 22.4243, lng: 114.2125, category: 'landmark', verifiedGate: true, keywords: ['科學園', '科學園1w', '1w', 'science park'] },
-  { name: '香港科學園 8W / 10W 大樓', sub: '科技大道西正門', lat: 22.4265, lng: 114.2102, category: 'landmark', verifiedGate: true, keywords: ['科學園8w', '科學園10w', '8w', '10w', 'science park'] },
-  { name: '香港科學園 12E / 17W 大樓', sub: '科研路入口', lat: 22.4285, lng: 114.2088, category: 'landmark', verifiedGate: true, keywords: ['科學園12e', '科學園17w', '12e', '17w', 'science park'] },
-  { name: '港鐵大學站 (MTR University Station)', sub: '馬料水澤祥街單車徑／車站出入口', lat: 22.4135, lng: 114.2102, category: 'landmark', verifiedGate: true, keywords: ['大學站', 'university station', 'mtr university'] },
-  { name: '大埔海濱公園（單車亭）', sub: '大埔大發街 · 吐露港單車徑熱點', lat: 22.4508, lng: 114.1785, category: 'cycle', verifiedGate: true, keywords: ['大埔海濱', '大埔海濱公園', 'tai po waterfront'] },
-  { name: '荃灣海濱公園（單車徑起點）', sub: '荃灣怡康街 · 荃灣海濱單車徑', lat: 22.3672, lng: 114.1138, category: 'cycle', verifiedGate: true, keywords: ['荃灣海濱', '荃灣海濱公園', 'tsuen wan park'] },
-  { name: '白石角海濱長廊', sub: '吐露港單車徑海濱段', lat: 22.4328, lng: 114.2064, category: 'cycle', verifiedGate: true, keywords: ['白石角', '白石角海濱', 'pak shek kok'] },
-  { name: '沙田公園', sub: '沙田源禾路 2 號 · 城門河單車徑', lat: 22.3806, lng: 114.1897, category: 'cycle', verifiedGate: true, keywords: ['沙田公園', 'sha tin park'] },
-  { name: '大圍單車公園', sub: '沙田大圍村南道', lat: 22.3733, lng: 114.1788, category: 'cycle', verifiedGate: true, keywords: ['大圍', '大圍單車公園', 'tai wai'] },
-  { name: '馬鞍山海濱長廊', sub: '沙田馬鞍山鞍駿街', lat: 22.4256, lng: 114.2298, category: 'cycle', verifiedGate: true, keywords: ['馬鞍山', '馬鞍山海濱', 'ma on shan'] },
-  { name: '將軍澳海濱公園', sub: '西貢將軍澳唐俊街 · 跨灣單車徑', lat: 22.3042, lng: 114.2597, category: 'cycle', verifiedGate: true, keywords: ['將軍澳', '將軍澳海濱', 'tseung kwan o'] },
-  { name: '屯門碼頭單車徑', sub: '屯門湖翠路海濱', lat: 22.3728, lng: 113.9665, category: 'cycle', verifiedGate: true, keywords: ['屯門碼頭', 'tuen mun'] },
-  { name: '西九文化區海濱單車徑', sub: '油尖旺西九龍海濱長廊', lat: 22.3007, lng: 114.1563, category: 'cycle', verifiedGate: true, keywords: ['西九', '西九文化區', 'west kowloon'] }
+// Query-only quick suggestions (NO hardcoded lat/lng; all resolved via Nominatim + Universal Spatial Pipeline)
+export const HK_QUICK_SUGGESTIONS = [
+  { name: '香港科學園 1W 大樓', sub: '沙田白石角 · 搜尋並自動定位大門', query: '香港科學園 1W', category: 'landmark' },
+  { name: '逸瓏灣', sub: '白石角 · 搜尋並自動定位正門', query: '逸瓏灣 白石角', category: 'estate' },
+  { name: '海日灣', sub: '白石角 · 搜尋並自動定位正門', query: '海日灣 白石角', category: 'estate' },
+  { name: '嘉熙', sub: '白石角 · 搜尋並自動定位正門', query: '嘉熙 白石角', category: 'estate' },
+  { name: '朗濤', sub: '白石角 · 搜尋並自動定位正門', query: '朗濤 白石角', category: 'estate' },
+  { name: '雲滙', sub: '白石角 · 搜尋並自動定位正門', query: '雲滙 白石角', category: 'estate' },
+  { name: '港鐵大學站', sub: '馬料水 · 單車徑交匯處', query: '港鐵大學站', category: 'landmark' },
+  { name: '大埔海濱公園', sub: '大埔 · 吐露港單車徑', query: '大埔海濱公園', category: 'cycle' },
+  { name: '沙田公園', sub: '沙田 · 城門河單車徑', query: '沙田公園', category: 'cycle' },
+  { name: '荃灣海濱公園', sub: '荃灣 · 荃灣海濱單車徑', query: '荃灣海濱公園', category: 'cycle' },
+  { name: '將軍澳海濱公園', sub: '將軍澳 · 跨灣單車徑', query: '將軍澳海濱公園', category: 'cycle' },
+  { name: '西九文化區海濱長廊', sub: '西九龍 · 海濱單車徑', query: '西九文化區', category: 'cycle' }
 ];
 
-// Prohibited expressway corridors (cycling strictly forbidden: Tolo Highway, Tate's Cairn, Tsing Sha)
-const HK_EXPRESSWAY_CORRIDORS = [
-  {
-    name: '吐露港公路 (Tolo Highway)',
-    coords: [
-      [114.2058, 22.4110], [114.2062, 22.4165], [114.2055, 22.4218],
-      [114.2028, 22.4268], [114.1995, 22.4310], [114.1955, 22.4352],
-      [114.1905, 22.4390], [114.1835, 22.4425], [114.1745, 22.4452]
-    ]
-  },
-  {
-    name: '大老山公路 (Tate\'s Cairn Highway)',
-    coords: [
-      [114.2125, 22.3820], [114.2110, 22.3910], [114.2085, 22.4005], [114.2065, 22.4085]
-    ]
-  },
-  {
-    name: '青沙公路 (Tsing Sha Highway)',
-    coords: [
-      [114.1420, 22.3380], [114.1605, 22.3560], [114.1735, 22.3690]
-    ]
-  }
+const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v2';
+const SPATIAL_GATE_CACHE_KEY = 'hkcp_spatial_gate_v2';
+const OVERPASS_SPATIAL_MIRRORS = [
+  { url: 'https://overpass-api.de/api/interpreter', timeoutMs: 5000 },
+  { url: 'https://overpass.kumi.systems/api/interpreter', timeoutMs: 5000 },
+  { url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', timeoutMs: 8500 }
 ];
-
-const FORBIDDEN_HIGHWAY_REGEX = /吐露港公路|大老山公路|青沙公路|北大嶼山公路|粉嶺公路|元朗公路|屯門公路|tolo highway|tate'?s cairn highway|tsing sha highway/i;
-
-export function isPointNearExpressway(lat, lng, thresholdMeters = 45) {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (typeof turf === 'undefined') return false;
-  const pt = turf.point([lng, lat]);
-  for (const hw of HK_EXPRESSWAY_CORRIDORS) {
-    const line = turf.lineString(hw.coords);
-    const dist = turf.pointToLineDistance(pt, line, { units: 'meters' });
-    if (dist <= thresholdMeters) return true;
-  }
-  return false;
-}
-
-/**
- * If a coordinate falls on/too close to an expressway (e.g. Tolo Highway),
- * shift it east toward the waterfront/cycleway and snap onto the nearest legal cycleway.
- */
-export function sanitizeNonHighwayPoint(lat, lng, officialTracksGeoJSON = null) {
-  if (!isPointNearExpressway(lat, lng, 48)) {
-    return { lat, lng, shifted: false };
-  }
-  // Nudge east/northeast toward Pak Shek Kok / Tolo Harbour waterfront cycleway (~160m)
-  const nudged = { lat: lat + 0.0005, lng: lng + 0.0016 };
-  const indexed = extractLineFeaturesWithBBox(officialTracksGeoJSON);
-  const snap = snapPointToCycleway(nudged, indexed, 350);
-  if (snap.snapped) {
-    console.warn(`[HK CyclePilot] 🚫 已攔截高速公路座標並安全偏移至海濱單車徑 (${snap.lat.toFixed(5)}, ${snap.lng.toFixed(5)})`);
-    return { lat: snap.lat, lng: snap.lng, shifted: true };
-  }
-  return { lat: nudged.lat, lng: nudged.lng, shifted: true };
-}
-
-const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v1';
-const ENTRANCE_CACHE_KEY = 'hkcp_entrance_cache_v1';
-const ENTRANCE_OVERPASS_MIRRORS = [
-  { url: 'https://overpass-api.de/api/interpreter', timeoutMs: 4500 },
-  { url: 'https://overpass.kumi.systems/api/interpreter', timeoutMs: 4500 },
-  { url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', timeoutMs: 7000 }
-];
+const FORBIDDEN_HIGHWAY_REGEX = /^(motorway|trunk|motorway_link|trunk_link|steps|proposed|construction)$/i;
 let lastNominatimTime = 0;
 
 // Cached spatial index & A* graph built from loaded cycleways
@@ -138,17 +75,13 @@ export function formatShortKm(meters) {
 }
 
 /* ============================================================================
-   1. NOMINATIM HONG KONG PLACE SEARCH & REVERSE GEOCODING
+   1. NOMINATIM HONG KONG PLACE SEARCH (Zero Hardcoded Coordinates)
    ============================================================================ */
 export async function searchHKPlaces(query) {
   const q = (query || '').trim();
   if (!q) return [];
 
   const qLower = q.toLowerCase();
-  const localMatches = HK_PRESET_PLACES.filter((p) => {
-    if (p.name.toLowerCase().includes(qLower) || p.sub.toLowerCase().includes(qLower)) return true;
-    return Array.isArray(p.keywords) && p.keywords.some((kw) => kw.includes(qLower) || qLower.includes(kw));
-  }).slice(0, 5);
 
   let cache = {};
   try {
@@ -158,7 +91,7 @@ export async function searchHKPlaces(query) {
   }
 
   if (cache[qLower] && Date.now() - cache[qLower].ts < 1000 * 60 * 60 * 24) {
-    return mergeUniquePlaces(localMatches, cache[qLower].items);
+    return cache[qLower].items;
   }
 
   const wait = Math.max(0, 650 - (Date.now() - lastNominatimTime));
@@ -171,7 +104,7 @@ export async function searchHKPlaces(query) {
       format: 'jsonv2',
       countrycodes: 'hk',
       addressdetails: '1',
-      limit: '6',
+      limit: '8',
       'accept-language': 'zh-HK,zh-TW,zh,en'
     });
     const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
@@ -182,17 +115,11 @@ export async function searchHKPlaces(query) {
 
     const remoteItems = data
       .filter((item) => {
-        // Strictly block motorways / trunks (Tolo Highway, Tate's Cairn, Tsing Sha, etc.)
-        const isMotorway =
-          item.class === 'highway' &&
-          /^(motorway|trunk|motorway_link|trunk_link)$/i.test(item.type || '');
-        if (isMotorway) return false;
-        const rawTitle = (item.name || (item.display_name || '').split(',')[0] || '').trim();
-        if (FORBIDDEN_HIGHWAY_REGEX.test(rawTitle)) return false;
-        const lat = parseFloat(item.lat);
-        const lng = parseFloat(item.lon);
-        if (isPointNearExpressway(lat, lng, 38)) return false;
-        return true;
+        // Strictly reject motorways / trunks / steps
+        if (item.class === 'highway' && FORBIDDEN_HIGHWAY_REGEX.test(item.type || '')) {
+          return false;
+        }
+        return Number.isFinite(parseFloat(item.lat)) && Number.isFinite(parseFloat(item.lon));
       })
       .map((item) => {
         const displayParts = (item.display_name || '').split(',').map((s) => s.trim());
@@ -221,36 +148,14 @@ export async function searchHKPlaces(query) {
       // Ignore quota
     }
 
-    return mergeUniquePlaces(localMatches, remoteItems);
+    return remoteItems;
   } catch (err) {
-    console.warn('[Search] Nominatim fallback to local:', err.message);
-    return localMatches;
+    console.warn('[Search] Nominatim error:', err.message);
+    return [];
   }
-}
-
-function mergeUniquePlaces(localList, remoteList) {
-  const merged = [...localList];
-  for (const item of remoteList) {
-    const itemLower = (item.name || '').toLowerCase();
-    const dup = merged.some(
-      (m) =>
-        haversineMeters(m.lat, m.lng, item.lat, item.lng) < 120 ||
-        m.name === item.name ||
-        (m.verifiedGate &&
-          Array.isArray(m.keywords) &&
-          m.keywords.some((kw) => itemLower.includes(kw)))
-    );
-    if (!dup) merged.push(item);
-  }
-  return merged.slice(0, 7);
 }
 
 export async function reverseGeocodeHK(lat, lng) {
-  for (const p of HK_PRESET_PLACES) {
-    if (haversineMeters(lat, lng, p.lat, p.lng) < 90) {
-      return p.name;
-    }
-  }
   try {
     const params = new URLSearchParams({
       lat: String(lat),
@@ -276,19 +181,28 @@ export async function reverseGeocodeHK(lat, lng) {
 }
 
 /**
- * Entrance-First Lookup:
- * Search within 100m of a building/estate destination for OSM `entrance=main`, `entrance=yes`,
- * `barrier=gate`, or nearest `amenity=bicycle_parking` (including IndexedDB parking cache).
- * Prefers main entrances facing the nearest cycleway/road edge so cyclists don't get routed into inner courtyards.
+ * UNIVERSAL 4-STEP SPATIAL PIPELINE (Works for ANY location in Hong Kong — zero hardcoded coords):
+ *  1. Query Overpass within 150m for `entrance=main|yes`, `barrier=gate`, `building` polygons,
+ *     and legal non-motorway `highway` roads/cycleways.
+ *  2. Dynamically determine the street/cycleway-facing main gate:
+ *     - Priority A: OSM `entrance=main` / `entrance=yes` / `barrier=gate` closest to legal road/cycleway.
+ *     - Priority B: Building polygon boundary (`turf.polygonToLine`) point closest to nearest
+ *       cycleway or estate road (`turf.nearestPointOnLine`).
+ *  3. Anti-Ocean & Anti-Highway Clamp (100m):
+ *     - Clamp target onto legal road/cycleway within 100m (excluding motorways/trunks/water).
+ *     - If NO land road or building exists within 100m (e.g., ocean click), pull cleanly to
+ *       nearest shoreline cycleway from IndexedDB and flag `clampedFromWater = true`.
  */
-export async function findBuildingMainEntrance(lat, lng, options = {}) {
-  const { parkingGeoJSON = null, officialTracksGeoJSON = null } = options;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { found: false };
+export async function resolveUniversalGateLocation(lat, lng, options = {}) {
+  const { officialTracksGeoJSON = null, sharedTracksGeoJSON = null } = options;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { lat, lng, aligned: false, clampedFromWater: false, label: '' };
+  }
 
   const cacheKey = `${lat.toFixed(4)}_${lng.toFixed(4)}`;
   let cache = {};
   try {
-    cache = JSON.parse(localStorage.getItem(ENTRANCE_CACHE_KEY) || '{}');
+    cache = JSON.parse(localStorage.getItem(SPATIAL_GATE_CACHE_KEY) || '{}');
     if (cache[cacheKey] && Date.now() - cache[cacheKey].ts < 1000 * 60 * 60 * 24) {
       return cache[cacheKey].result;
     }
@@ -296,21 +210,24 @@ export async function findBuildingMainEntrance(lat, lng, options = {}) {
     cache = {};
   }
 
-  const candidates = [];
+  const indexedDedicated = extractLineFeaturesWithBBox(officialTracksGeoJSON);
+  const indexedShared = extractLineFeaturesWithBBox(sharedTracksGeoJSON);
+  const localCycleLines = [...indexedDedicated, ...indexedShared];
 
-  // 1. Query Overpass within 100m for main entrances, gates & bike parking
+  // Step 1: Query 150m Overpass context (entrances, gates, buildings, legal non-motorway roads)
   const query = `
-[out:json][timeout:10];
+[out:json][timeout:12];
 (
-  node["entrance"="main"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
-  node["entrance"="yes"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
-  node["barrier"="gate"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
-  node["amenity"="bicycle_parking"](around:100,${lat.toFixed(6)},${lng.toFixed(6)});
+  node["entrance"~"main|yes"](around:150,${lat.toFixed(6)},${lng.toFixed(6)});
+  node["barrier"="gate"](around:150,${lat.toFixed(6)},${lng.toFixed(6)});
+  way["building"](around:150,${lat.toFixed(6)},${lng.toFixed(6)});
+  way["highway"]["highway"!~"motorway|trunk|motorway_link|trunk_link|steps|proposed|construction"](around:150,${lat.toFixed(6)},${lng.toFixed(6)});
 );
-out body;
+out geom;
 `;
 
-  for (const mirror of ENTRANCE_OVERPASS_MIRRORS) {
+  let elements = [];
+  for (const mirror of OVERPASS_SPATIAL_MIRRORS) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), mirror.timeoutMs);
@@ -326,30 +243,7 @@ out body;
       if (!text.trim().startsWith('{')) continue;
       const json = JSON.parse(text);
       if (Array.isArray(json.elements)) {
-        for (const el of json.elements) {
-          if (!Number.isFinite(el.lat) || !Number.isFinite(el.lon)) continue;
-          // Reject any candidate located on/near an expressway (e.g. Tolo Highway)
-          if (isPointNearExpressway(el.lat, el.lon, 45)) continue;
-          const tags = el.tags || {};
-          if (/^(motorway|trunk|motorway_link|trunk_link)$/i.test(tags.highway || '')) continue;
-          let kind = 'gate';
-          let baseScore = 55;
-          let label = '屋苑／大廈閘口';
-          if (tags.entrance === 'main') {
-            kind = 'main';
-            baseScore = 100;
-            label = tags['name:zh'] || tags.name || '屋苑／大廈正門';
-          } else if (tags.entrance === 'yes') {
-            kind = 'entrance';
-            baseScore = 75;
-            label = tags['name:zh'] || tags.name || '屋苑／大廈出入口';
-          } else if (tags.amenity === 'bicycle_parking') {
-            kind = 'parking';
-            baseScore = 40;
-            label = tags['name:zh'] || tags.name || '最近單車泊位入口';
-          }
-          candidates.push({ lat: el.lat, lng: el.lon, kind, baseScore, label });
-        }
+        elements = json.elements;
         break;
       }
     } catch (_) {
@@ -357,55 +251,170 @@ out body;
     }
   }
 
-  // 2. Also include local IndexedDB bicycle parking points within 85m as fallback entrance anchor
-  if (parkingGeoJSON && Array.isArray(parkingGeoJSON.features)) {
-    for (const f of parkingGeoJSON.features) {
-      if (f.geometry?.type !== 'Point') continue;
-      const [pLng, pLat] = f.geometry.coordinates;
-      const d = haversineMeters(lat, lng, pLat, pLng);
-      if (d <= 85 && d >= 6) {
-        candidates.push({
-          lat: pLat,
-          lng: pLng,
-          kind: 'parking',
-          baseScore: 38,
-          label: f.properties?.name || '大門旁單車泊位'
+  const entrances = [];
+  const buildings = [];
+  const legalRoads = [];
+
+  for (const el of elements) {
+    const tags = el.tags || {};
+    if (el.type === 'node' && Number.isFinite(el.lat) && Number.isFinite(el.lon)) {
+      if (tags.entrance === 'main' || tags.entrance === 'yes' || tags.barrier === 'gate') {
+        entrances.push({
+          lat: el.lat,
+          lng: el.lon,
+          priority: tags.entrance === 'main' ? 100 : tags.entrance === 'yes' ? 75 : 55,
+          label:
+            tags['name:zh'] ||
+            tags.name ||
+            (tags.entrance === 'main' ? '大廈／屋苑正門' : tags.entrance === 'yes' ? '建築物出入口' : '屋苑閘口')
+        });
+      }
+    } else if (el.type === 'way' && Array.isArray(el.geometry) && el.geometry.length >= 2) {
+      const coords = el.geometry
+        .filter((pt) => pt && Number.isFinite(pt.lon) && Number.isFinite(pt.lat))
+        .map((pt) => [pt.lon, pt.lat]);
+      if (coords.length < 2) continue;
+
+      if (tags.building && coords.length >= 4) {
+        // Ensure closed ring for Turf polygon
+        const first = coords[0];
+        const last = coords[coords.length - 1];
+        if (first[0] !== last[0] || first[1] !== last[1]) coords.push(first);
+        buildings.push({ coords, name: tags['name:zh'] || tags.name || '建築物' });
+      } else if (tags.highway && !FORBIDDEN_HIGHWAY_REGEX.test(tags.highway)) {
+        legalRoads.push({
+          coords,
+          highway: tags.highway,
+          turfLine: typeof turf !== 'undefined' ? turf.lineString(coords) : null
         });
       }
     }
   }
 
-  let result = { found: false };
-  if (candidates.length > 0) {
-    const indexedTracks = extractLineFeaturesWithBBox(officialTracksGeoJSON);
-    let best = null;
-    let bestTotalScore = -Infinity;
+  const allLegalLines = [
+    ...localCycleLines.map((l) => ({ turfLine: l.turfLine, isCycle: true })),
+    ...legalRoads.filter((r) => r.turfLine).map((r) => ({ turfLine: r.turfLine, isCycle: r.highway === 'cycleway' }))
+  ].filter((x) => x.turfLine);
 
-    for (const c of candidates) {
-      const distCenter = haversineMeters(lat, lng, c.lat, c.lng);
-      // Prefer entrances closer to a cycleway (outer edge rather than inner courtyard)
-      const snap = snapPointToCycleway(c, indexedTracks, 200);
-      const cycleBonus = snap.snapped ? Math.max(0, 25 - snap.snapDistMeters * 0.12) : 0;
-      const distPenalty = distCenter * 0.15;
-      const totalScore = c.baseScore + cycleBonus - distPenalty;
+  const nearestRoadInfo = (pLat, pLng) => {
+    if (typeof turf === 'undefined' || allLegalLines.length === 0) return { dist: Infinity, coord: null };
+    const pt = turf.point([pLng, pLat]);
+    let bestD = Infinity;
+    let bestC = null;
+    for (const ln of allLegalLines) {
+      const n = turf.nearestPointOnLine(ln.turfLine, pt, { units: 'meters' });
+      const d = n.properties?.dist;
+      const weighted = ln.isCycle ? d * 0.85 : d;
+      if (Number.isFinite(d) && weighted < bestD) {
+        bestD = d;
+        bestC = n.geometry.coordinates;
+      }
+    }
+    return { dist: bestD, coord: bestC };
+  };
 
-      if (totalScore > bestTotalScore) {
-        bestTotalScore = totalScore;
-        best = { ...c, distFromCenter: Math.round(distCenter) };
+  let result = { lat, lng, aligned: false, clampedFromWater: false, label: '' };
+
+  // Step 2A: Best OSM entrance/gate node facing a legal road or cycleway
+  if (entrances.length > 0 && allLegalLines.length > 0) {
+    let bestEnt = null;
+    let bestScore = -Infinity;
+    for (const e of entrances) {
+      const rInfo = nearestRoadInfo(e.lat, e.lng);
+      if (rInfo.dist > 100) continue; // Ignore isolated/unreachable courtyard nodes
+      const dTarget = haversineMeters(lat, lng, e.lat, e.lng);
+      const score = e.priority - rInfo.dist * 0.7 - dTarget * 0.25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestEnt = e;
+      }
+    }
+    if (bestEnt) {
+      result = {
+        lat: bestEnt.lat,
+        lng: bestEnt.lng,
+        aligned: true,
+        clampedFromWater: false,
+        label: bestEnt.label
+      };
+    }
+  }
+
+  // Step 2B: If no entrance node, compute Building Polygon Edge closest to nearest cycleway/road via turf.polygonToLine
+  if (!result.aligned && buildings.length > 0 && allLegalLines.length > 0 && typeof turf !== 'undefined') {
+    const targetPt = turf.point([lng, lat]);
+    let bestBldg = null;
+    let bestBldgDist = Infinity;
+
+    for (const b of buildings) {
+      try {
+        const poly = turf.polygon([b.coords]);
+        const inside = turf.booleanPointInPolygon(targetPt, poly);
+        const outline = turf.polygonToLine(poly);
+        const outlineLine = outline.type === 'FeatureCollection' ? outline.features[0] : outline;
+        const d = inside ? 0 : turf.pointToLineDistance(targetPt, outlineLine, { units: 'meters' });
+        if (d < bestBldgDist) {
+          bestBldgDist = d;
+          bestBldg = { outlineLine, name: b.name };
+        }
+      } catch (_) {
+        // Skip malformed building geometry
       }
     }
 
-    if (best) {
+    if (bestBldg && bestBldgDist <= 90) {
+      // Find the point on the building's outer perimeter closest to any legal road/cycleway
+      const outlineCoords = bestBldg.outlineLine.geometry?.coordinates || [];
+      let bestGateCoord = null;
+      let bestGateRoadDist = Infinity;
+
+      for (const c of outlineCoords) {
+        const rInfo = nearestRoadInfo(c[1], c[0]);
+        if (rInfo.dist < bestGateRoadDist) {
+          bestGateRoadDist = rInfo.dist;
+          bestGateCoord = c;
+        }
+      }
+
+      if (bestGateCoord && bestGateRoadDist <= 100) {
+        result = {
+          lat: bestGateCoord[1],
+          lng: bestGateCoord[0],
+          aligned: true,
+          clampedFromWater: false,
+          label: `${bestBldg.name}臨路大門`
+        };
+      }
+    }
+  }
+
+  // Step 3: Mandatory Anti-Ocean & Anti-Highway Land Clamp (100m legal road/cycleway check)
+  const checkRoad = nearestRoadInfo(result.lat, result.lng);
+  if (checkRoad.dist <= 100 && checkRoad.coord) {
+    // If not already aligned to a building gate and > 15m off any road (e.g. highway median/park center), clamp to road edge
+    if (!result.aligned && checkRoad.dist > 15) {
       result = {
-        found: true,
-        lat: best.lat,
-        lng: best.lng,
-        kind: best.kind,
-        label: best.label,
-        distFromCenter: best.distFromCenter
+        lat: checkRoad.coord[1],
+        lng: checkRoad.coord[0],
+        aligned: true,
+        clampedFromWater: false,
+        label: '最近合法單車徑／地面道路入口'
       };
-      console.log(
-        `[HK CyclePilot] 🚪 已自動對齊大門（${best.label}，距中心點 ${best.distFromCenter}m）`
+    }
+  } else if (buildings.length === 0 && legalRoads.length === 0) {
+    // No land roads or buildings within 150m -> Ocean / Water / Off-road area!
+    // Pull safely back to nearest shoreline cycleway from IndexedDB (never draw cross-water lines!)
+    const shoreSnap = snapPointToCycleway({ lat, lng }, localCycleLines, 2500);
+    if (shoreSnap.snapped) {
+      result = {
+        lat: shoreSnap.lat,
+        lng: shoreSnap.lng,
+        aligned: true,
+        clampedFromWater: true,
+        label: '最近岸邊單車徑'
+      };
+      console.warn(
+        `[Spatial Pipeline] 🌊 偵測到水域／無路區，已自動吸附至最近岸邊單車徑 (${shoreSnap.lat.toFixed(5)}, ${shoreSnap.lng.toFixed(5)})`
       );
     }
   }
@@ -413,8 +422,8 @@ out body;
   cache[cacheKey] = { ts: Date.now(), result };
   try {
     const keys = Object.keys(cache);
-    if (keys.length > 50) delete cache[keys[0]];
-    localStorage.setItem(ENTRANCE_CACHE_KEY, JSON.stringify(cache));
+    if (keys.length > 60) delete cache[keys[0]];
+    localStorage.setItem(SPATIAL_GATE_CACHE_KEY, JSON.stringify(cache));
   } catch (_) {
     // Ignore
   }
@@ -854,24 +863,38 @@ function findLocalCyclewayPath(graph, startPt, endPt) {
 }
 
 /**
- * Fetch a short Last-Mile connector (Origin -> S_cycle or E_cycle -> Destination)
- * via OSRM foot/bike with fast 2.8s timeout, falling back to a direct safe line if unreachable.
+ * Fetch a real ground Last-Mile connector (Origin -> S_cycle or E_cycle -> Gate)
+ * along actual roads/footpaths (OSRM foot/bike).
+ * Strict anti-cross-water rule: NEVER draw a straight line > 150m across water/unmapped gaps!
  */
 async function buildLastMileConnector(fromCoord, toCoord) {
   const dist = haversineMeters(fromCoord[1], fromCoord[0], toCoord[1], toCoord[0]);
-  if (dist <= 12) return [fromCoord, toCoord];
-  try {
-    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${fromCoord[0].toFixed(6)},${fromCoord[1].toFixed(6)};${toCoord[0].toFixed(6)},${toCoord[1].toFixed(6)}?overview=full&geometries=geojson`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(2800) });
-    if (res.ok) {
-      const data = await res.json();
-      const coords = data?.routes?.[0]?.geometry?.coordinates;
-      if (Array.isArray(coords) && coords.length >= 2) {
-        return [fromCoord, ...coords, toCoord];
+  if (dist <= 10) return [fromCoord, toCoord];
+
+  const endpoints = [
+    `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${fromCoord[0].toFixed(6)},${fromCoord[1].toFixed(6)};${toCoord[0].toFixed(6)},${toCoord[1].toFixed(6)}?overview=full&geometries=geojson`,
+    `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${fromCoord[0].toFixed(6)},${fromCoord[1].toFixed(6)};${toCoord[0].toFixed(6)},${toCoord[1].toFixed(6)}?overview=full&geometries=geojson`
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(3200) });
+      if (res.ok) {
+        const data = await res.json();
+        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          return coords;
+        }
       }
+    } catch (_) {
+      // Try next profile
     }
-  } catch (_) {
-    // Fallback to clean direct connector
+  }
+
+  // Strictly refuse straight-line jumps > 150m so no line can ever cut across water!
+  if (dist > 150) {
+    console.warn(`[Routing] 🚫 攔截超長直線接駁（${Math.round(dist)}m > 150m），保留於岸邊單車徑端點`);
+    return [];
   }
   return [fromCoord, toCoord];
 }
@@ -1298,8 +1321,10 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       const dStart = haversineMeters(fromAnchor.origLat, fromAnchor.origLng, legCoords[0][1], legCoords[0][0]);
       if (dStart > 12) {
         const startConn = await buildLastMileConnector([fromAnchor.origLng, fromAnchor.origLat], legCoords[0]);
-        legCoords = [...startConn.slice(0, -1), ...legCoords];
-        extraLastMileDist += Math.round(dStart);
+        if (startConn.length >= 2) {
+          legCoords = [...startConn.slice(0, -1), ...legCoords];
+          extraLastMileDist += Math.round(dStart);
+        }
       }
     }
     if (legIdx === totalLegs - 1 && toAnchor.snapped) {
@@ -1307,8 +1332,10 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       const dEnd = haversineMeters(toAnchor.origLat, toAnchor.origLng, lastC[1], lastC[0]);
       if (dEnd > 12) {
         const endConn = await buildLastMileConnector(lastC, [toAnchor.origLng, toAnchor.origLat]);
-        legCoords = [...legCoords, ...endConn.slice(1)];
-        extraLastMileDist += Math.round(dEnd);
+        if (endConn.length >= 2) {
+          legCoords = [...legCoords, ...endConn.slice(1)];
+          extraLastMileDist += Math.round(dEnd);
+        }
       }
     }
 

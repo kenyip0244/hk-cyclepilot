@@ -16,7 +16,7 @@
 
   <!-- MapLibre GL JS 4.7.1 -->
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-  <link rel="stylesheet" href="./css/style.css?v=12" />
+  <link rel="stylesheet" href="./css/style.css?v=13" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -152,14 +152,14 @@
             <button id="btn-calc-route" class="btn-primary-sm" type="button">規劃路線</button>
           </div>
 
-          <!-- Quick Destination Chips (Verified Gate Coordinates) -->
+          <!-- Quick Destination Chips (Query-Only -> Universal Spatial Gate Pipeline) -->
           <div class="quick-chips-scroll" aria-label="熱門單車地點快捷選擇">
-            <button class="quick-chip" data-lat="22.4243" data-lng="114.2125" data-name="香港科學園 1W 大樓" type="button">科學園 1W</button>
-            <button class="quick-chip" data-lat="22.4326" data-lng="114.2052" data-name="逸瓏灣 I / II (Mayfair by the Sea I / II)" type="button">逸瓏灣</button>
-            <button class="quick-chip" data-lat="22.4304" data-lng="114.2068" data-name="海日灣 (CENTRA HORIZON)" type="button">海日灣</button>
-            <button class="quick-chip" data-lat="22.4135" data-lng="114.2102" data-name="港鐵大學站 (MTR University Station)" type="button">大學站</button>
-            <button class="quick-chip" data-lat="22.4508" data-lng="114.1785" data-name="大埔海濱公園（單車亭）" type="button">大埔海濱公園</button>
-            <button class="quick-chip" data-lat="22.3672" data-lng="114.1138" data-name="荃灣海濱公園（單車徑起點）" type="button">荃灣海濱公園</button>
+            <button class="quick-chip" data-query="香港科學園 1W" data-name="香港科學園 1W 大樓" type="button">科學園 1W</button>
+            <button class="quick-chip" data-query="逸瓏灣 白石角" data-name="逸瓏灣" type="button">逸瓏灣</button>
+            <button class="quick-chip" data-query="海日灣 白石角" data-name="海日灣" type="button">海日灣</button>
+            <button class="quick-chip" data-query="港鐵大學站" data-name="港鐵大學站" type="button">大學站</button>
+            <button class="quick-chip" data-query="大埔海濱公園" data-name="大埔海濱公園" type="button">大埔海濱公園</button>
+            <button class="quick-chip" data-query="荃灣海濱公園" data-name="荃灣海濱公園" type="button">荃灣海濱公園</button>
           </div>
 
           <!-- 3 Route Preference Modes -->
@@ -391,6 +391,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7/turf.min.js"></script>
   <!-- App Modules (ES6) -->
-  <script type="module" src="./js/app.js?v=12"></script>
+  <script type="module" src="./js/app.js?v=13"></script>
 </body>
 </html>
