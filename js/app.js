@@ -31,14 +31,10 @@ const RECENT_SEARCH_KEY = 'hkcp_recent_searches_v1';
 class CyclePilotApp {
   constructor() {
     this.voice = new VoiceController({
-      onVoiceStatus: ({ hasCantoneseVoice, voiceName }) => {
-        if (!this.dom?.settingsVoiceStatus) return;
-        this.dom.settingsVoiceStatus.textContent = hasCantoneseVoice
-          ? `✅ 已鎖定廣東話語音：${voiceName}`
-          : '⚠️ 請確認手機已啟用 Google 粵語語音引擎（仍強制以 zh-HK 輸出）';
-      },
-      onMissingCantonese: () => {
-        this.showToast('請確認手機已啟用 Google 粵語語音引擎');
+      onVoiceStatus: ({ statusLabel }) => {
+        if (this.dom?.settingsVoiceStatus) {
+          this.dom.settingsVoiceStatus.textContent = statusLabel;
+        }
       }
     });
     this.mapEngine = null;
@@ -203,6 +199,9 @@ class CyclePilotApp {
 
     this.dom.inputCruiseSpeed.value = String(this.state.cruiseSpeedKmh);
     this.dom.labelCruiseSpeed.textContent = `${this.state.cruiseSpeedKmh} km/h`;
+    if (this.dom.settingsVoiceStatus) {
+      this.dom.settingsVoiceStatus.textContent = this.voice.getStatusLabel();
+    }
   }
 
   _initMap() {
@@ -577,7 +576,10 @@ class CyclePilotApp {
       this.voice.setVibrateEnabled(e.target.checked);
     });
 
-    this.dom.btnTestVoice.addEventListener('click', () => this.voice.testCantonese());
+    this.dom.btnTestVoice.addEventListener('click', () => {
+      this.voice.testCantonese();
+      this.showToast(this.voice.getStatusLabel());
+    });
 
     this.dom.btnClearCache.addEventListener('click', async () => {
       await clearAllGeoCaches();
