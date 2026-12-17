@@ -12,6 +12,7 @@ import {
   searchHKPlaces,
   reverseGeocodeHK,
   findBuildingMainEntrance,
+  sanitizeNonHighwayPoint,
   calculateMultiWaypointRoute,
   haversineMeters,
   computeBearing,
@@ -431,12 +432,12 @@ class CyclePilotApp {
       });
     });
 
-    // Quick Demo Multi-Waypoint Route
+    // Quick Demo Multi-Waypoint Route (Verified Gate Coordinates: 科學園 1W → 逸瓏灣 → 大埔海濱公園)
     this.dom.btnQuickDemoRoute.addEventListener('click', () => {
       this.state.waypoints = [
-        { id: this._uid(), name: '香港科學園 1W 大樓', lat: 22.4268, lng: 114.2121, isGps: false },
-        { id: this._uid(), name: '海日灣 (Centra Horizon)', lat: 22.4316, lng: 114.2016, isGps: false },
-        { id: this._uid(), name: '大埔海濱公園', lat: 22.4508, lng: 114.1795, isGps: false }
+        { id: this._uid(), name: '香港科學園 1W 大樓', lat: 22.4243, lng: 114.2125, centerLat: 22.4243, centerLng: 114.2125, entranceLat: 22.4243, entranceLng: 114.2125, usingEntrance: true, isGps: false },
+        { id: this._uid(), name: '逸瓏灣 I / II (Mayfair by the Sea I / II)', lat: 22.4326, lng: 114.2052, centerLat: 22.4326, centerLng: 114.2052, entranceLat: 22.4326, entranceLng: 114.2052, usingEntrance: true, isGps: false },
+        { id: this._uid(), name: '大埔海濱公園（單車亭）', lat: 22.4508, lng: 114.1785, centerLat: 22.4508, centerLng: 114.1785, entranceLat: 22.4508, entranceLng: 114.1785, usingEntrance: true, entranceLabel: '已驗證正門／單車亭', isGps: false }
       ];
       this._renderWaypoints();
       this.calculateAndDisplayRoute();
@@ -833,26 +834,37 @@ class CyclePilotApp {
     const idx = this.state.searchTargetIdx;
     if (idx === null) return;
 
+    // Guard against coordinates accidentally falling on Tolo Highway / expressways
+    const safePt = place.verifiedGate
+      ? { lat: place.lat, lng: place.lng, shifted: false }
+      : sanitizeNonHighwayPoint(place.lat, place.lng, this.mapEngine?.officialTracksGeoJSON);
+
     this.state.waypoints[idx] = {
       ...this.state.waypoints[idx],
       name: place.name,
-      lat: place.lat,
-      lng: place.lng,
-      centerLat: place.lat,
-      centerLng: place.lng,
-      entranceLat: null,
-      entranceLng: null,
-      usingEntrance: false,
-      entranceLabel: '',
+      lat: safePt.lat,
+      lng: safePt.lng,
+      centerLat: safePt.lat,
+      centerLng: safePt.lng,
+      entranceLat: place.verifiedGate ? safePt.lat : null,
+      entranceLng: place.verifiedGate ? safePt.lng : null,
+      usingEntrance: Boolean(place.verifiedGate),
+      entranceLabel: place.verifiedGate ? '已驗證屋苑／大廈正門' : '',
       isGps: false
     };
-    this._saveRecentSearch(place);
+    this._saveRecentSearch({ ...place, lat: safePt.lat, lng: safePt.lng });
     this._closeSearchOverlay();
     this._renderWaypoints();
 
-    // Automatically run Entrance-First lookup for destination / waypoints (not GPS start)
-    if (idx > 0) {
+    if (safePt.shifted) {
+      this.showToast('🚫 已自動避開高速公路，對齊至海濱單車徑入口');
+    }
+
+    // For non-verified search results, automatically look up OSM main entrance / gate within 100m
+    if (idx > 0 && !place.verifiedGate) {
       await this._alignWaypointToEntranceIfNeeded(idx);
+    } else {
+      this._updateEntranceBadgeUI();
     }
 
     if (this._hasValidEndpoints()) {

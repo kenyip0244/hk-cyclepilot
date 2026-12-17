@@ -9,27 +9,84 @@
  */
 
 export const HK_PRESET_PLACES = [
-  { name: '香港科學園 1W 大樓', sub: '沙田白石角科技大道西 1 號', lat: 22.4268, lng: 114.2121, category: 'landmark' },
-  { name: '香港科學園 8W 大樓', sub: '沙田白石角科技大道西 8 號', lat: 22.4275, lng: 114.2098, category: 'landmark' },
-  { name: '香港科學園 12E 大樓', sub: '沙田白石角科技大道東 12 號', lat: 22.4261, lng: 114.2136, category: 'landmark' },
-  { name: '香港科學園', sub: '沙田白石角 · 吐露港單車徑', lat: 22.4264, lng: 114.2108, category: 'cycle' },
-  { name: '海日灣 (Centra Horizon)', sub: '大埔白石角科進路 18 號', lat: 22.4316, lng: 114.2016, category: 'estate' },
-  { name: '逸瓏灣 (Mayfair by the Sea)', sub: '大埔白石角科進路 23 號', lat: 22.4335, lng: 114.2005, category: 'estate' },
-  { name: '嘉熙 (Solaria)', sub: '大埔白石角科進路 16 號', lat: 22.4310, lng: 114.2021, category: 'estate' },
-  { name: '朗濤 (Ontolo)', sub: '大埔白石角科研路 7 號', lat: 22.4296, lng: 114.2044, category: 'estate' },
-  { name: '雲滙 (St Martin)', sub: '大埔白石角科進路 12 號', lat: 22.4302, lng: 114.2028, category: 'estate' },
-  { name: '白石角海濱長廊', sub: '吐露港單車徑海濱段', lat: 22.4328, lng: 114.2022, category: 'cycle' },
-  { name: '港鐵大學站', sub: '沙田馬料水澤祥街', lat: 22.4134, lng: 114.2102, category: 'landmark' },
-  { name: '大埔海濱公園', sub: '大埔大發街 · 吐露港單車徑終點熱點', lat: 22.4508, lng: 114.1795, category: 'cycle' },
-  { name: '沙田公園', sub: '沙田源禾路 2 號 · 城門河單車徑', lat: 22.3806, lng: 114.1897, category: 'cycle' },
-  { name: '大圍單車公園', sub: '沙田大圍村南道', lat: 22.3733, lng: 114.1788, category: 'cycle' },
-  { name: '馬鞍山海濱長廊', sub: '沙田馬鞍山鞍駿街', lat: 22.4256, lng: 114.2298, category: 'cycle' },
-  { name: '荃灣海濱公園', sub: '荃灣怡康街 2A 號 · 荃灣海濱單車徑', lat: 22.3652, lng: 114.1116, category: 'cycle' },
-  { name: '將軍澳海濱公園', sub: '西貢將軍澳唐俊街 · 跨灣單車徑', lat: 22.3042, lng: 114.2597, category: 'cycle' },
-  { name: '屯門碼頭單車徑', sub: '屯門湖翠路海濱', lat: 22.3728, lng: 113.9665, category: 'cycle' },
-  { name: '元朗南生圍渡頭', sub: '元朗山貝路', lat: 22.4581, lng: 114.0369, category: 'cycle' },
-  { name: '西九文化區海濱單車徑', sub: '油尖旺西九龍海濱長廊', lat: 22.3007, lng: 114.1563, category: 'cycle' }
+  { name: '逸瓏灣 I / II (Mayfair by the Sea I / II)', sub: '白石角科進路／海濱單車徑正門閘口', lat: 22.4326, lng: 114.2052, category: 'estate', verifiedGate: true, keywords: ['逸瓏灣', 'mayfair', 'mayfair by the sea'] },
+  { name: '海日灣 (CENTRA HORIZON)', sub: '白石角科進路正門入口', lat: 22.4304, lng: 114.2068, category: 'estate', verifiedGate: true, keywords: ['海日灣', 'centra horizon'] },
+  { name: '海日灣 II (CENTRA HORIZON II)', sub: '白石角創新路／科進路交界入口', lat: 22.4293, lng: 114.2058, category: 'estate', verifiedGate: true, keywords: ['海日灣二期', '海日灣 ii', '海日灣2', 'centra horizon ii'] },
+  { name: '嘉熙 (SOLARIA)', sub: '白石角創新路正門閘口', lat: 22.4278, lng: 114.2072, category: 'estate', verifiedGate: true, keywords: ['嘉熙', 'solaria'] },
+  { name: '朗濤 (ONTOLO)', sub: '白石角科研路／海濱單車徑入口', lat: 22.4342, lng: 114.2035, category: 'estate', verifiedGate: true, keywords: ['朗濤', 'ontolo'] },
+  { name: '天賦海灣 (Providence Bay)', sub: '白石角科進路正門閘口', lat: 22.4355, lng: 114.2018, category: 'estate', verifiedGate: true, keywords: ['天賦海灣', 'providence bay', 'providence'] },
+  { name: '雲滙 (St Martin)', sub: '白石角科進路正門入口', lat: 22.4316, lng: 114.2032, category: 'estate', verifiedGate: true, keywords: ['雲滙', '雲匯', 'st martin'] },
+  { name: '香港科學園 1W 大樓', sub: '科技大道西／海濱單車徑入口', lat: 22.4243, lng: 114.2125, category: 'landmark', verifiedGate: true, keywords: ['科學園', '科學園1w', '1w', 'science park'] },
+  { name: '香港科學園 8W / 10W 大樓', sub: '科技大道西正門', lat: 22.4265, lng: 114.2102, category: 'landmark', verifiedGate: true, keywords: ['科學園8w', '科學園10w', '8w', '10w', 'science park'] },
+  { name: '香港科學園 12E / 17W 大樓', sub: '科研路入口', lat: 22.4285, lng: 114.2088, category: 'landmark', verifiedGate: true, keywords: ['科學園12e', '科學園17w', '12e', '17w', 'science park'] },
+  { name: '港鐵大學站 (MTR University Station)', sub: '馬料水澤祥街單車徑／車站出入口', lat: 22.4135, lng: 114.2102, category: 'landmark', verifiedGate: true, keywords: ['大學站', 'university station', 'mtr university'] },
+  { name: '大埔海濱公園（單車亭）', sub: '大埔大發街 · 吐露港單車徑熱點', lat: 22.4508, lng: 114.1785, category: 'cycle', verifiedGate: true, keywords: ['大埔海濱', '大埔海濱公園', 'tai po waterfront'] },
+  { name: '荃灣海濱公園（單車徑起點）', sub: '荃灣怡康街 · 荃灣海濱單車徑', lat: 22.3672, lng: 114.1138, category: 'cycle', verifiedGate: true, keywords: ['荃灣海濱', '荃灣海濱公園', 'tsuen wan park'] },
+  { name: '白石角海濱長廊', sub: '吐露港單車徑海濱段', lat: 22.4328, lng: 114.2064, category: 'cycle', verifiedGate: true, keywords: ['白石角', '白石角海濱', 'pak shek kok'] },
+  { name: '沙田公園', sub: '沙田源禾路 2 號 · 城門河單車徑', lat: 22.3806, lng: 114.1897, category: 'cycle', verifiedGate: true, keywords: ['沙田公園', 'sha tin park'] },
+  { name: '大圍單車公園', sub: '沙田大圍村南道', lat: 22.3733, lng: 114.1788, category: 'cycle', verifiedGate: true, keywords: ['大圍', '大圍單車公園', 'tai wai'] },
+  { name: '馬鞍山海濱長廊', sub: '沙田馬鞍山鞍駿街', lat: 22.4256, lng: 114.2298, category: 'cycle', verifiedGate: true, keywords: ['馬鞍山', '馬鞍山海濱', 'ma on shan'] },
+  { name: '將軍澳海濱公園', sub: '西貢將軍澳唐俊街 · 跨灣單車徑', lat: 22.3042, lng: 114.2597, category: 'cycle', verifiedGate: true, keywords: ['將軍澳', '將軍澳海濱', 'tseung kwan o'] },
+  { name: '屯門碼頭單車徑', sub: '屯門湖翠路海濱', lat: 22.3728, lng: 113.9665, category: 'cycle', verifiedGate: true, keywords: ['屯門碼頭', 'tuen mun'] },
+  { name: '西九文化區海濱單車徑', sub: '油尖旺西九龍海濱長廊', lat: 22.3007, lng: 114.1563, category: 'cycle', verifiedGate: true, keywords: ['西九', '西九文化區', 'west kowloon'] }
 ];
+
+// Prohibited expressway corridors (cycling strictly forbidden: Tolo Highway, Tate's Cairn, Tsing Sha)
+const HK_EXPRESSWAY_CORRIDORS = [
+  {
+    name: '吐露港公路 (Tolo Highway)',
+    coords: [
+      [114.2058, 22.4110], [114.2062, 22.4165], [114.2055, 22.4218],
+      [114.2028, 22.4268], [114.1995, 22.4310], [114.1955, 22.4352],
+      [114.1905, 22.4390], [114.1835, 22.4425], [114.1745, 22.4452]
+    ]
+  },
+  {
+    name: '大老山公路 (Tate\'s Cairn Highway)',
+    coords: [
+      [114.2125, 22.3820], [114.2110, 22.3910], [114.2085, 22.4005], [114.2065, 22.4085]
+    ]
+  },
+  {
+    name: '青沙公路 (Tsing Sha Highway)',
+    coords: [
+      [114.1420, 22.3380], [114.1605, 22.3560], [114.1735, 22.3690]
+    ]
+  }
+];
+
+const FORBIDDEN_HIGHWAY_REGEX = /吐露港公路|大老山公路|青沙公路|北大嶼山公路|粉嶺公路|元朗公路|屯門公路|tolo highway|tate'?s cairn highway|tsing sha highway/i;
+
+export function isPointNearExpressway(lat, lng, thresholdMeters = 45) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (typeof turf === 'undefined') return false;
+  const pt = turf.point([lng, lat]);
+  for (const hw of HK_EXPRESSWAY_CORRIDORS) {
+    const line = turf.lineString(hw.coords);
+    const dist = turf.pointToLineDistance(pt, line, { units: 'meters' });
+    if (dist <= thresholdMeters) return true;
+  }
+  return false;
+}
+
+/**
+ * If a coordinate falls on/too close to an expressway (e.g. Tolo Highway),
+ * shift it east toward the waterfront/cycleway and snap onto the nearest legal cycleway.
+ */
+export function sanitizeNonHighwayPoint(lat, lng, officialTracksGeoJSON = null) {
+  if (!isPointNearExpressway(lat, lng, 48)) {
+    return { lat, lng, shifted: false };
+  }
+  // Nudge east/northeast toward Pak Shek Kok / Tolo Harbour waterfront cycleway (~160m)
+  const nudged = { lat: lat + 0.0005, lng: lng + 0.0016 };
+  const indexed = extractLineFeaturesWithBBox(officialTracksGeoJSON);
+  const snap = snapPointToCycleway(nudged, indexed, 350);
+  if (snap.snapped) {
+    console.warn(`[HK CyclePilot] 🚫 已攔截高速公路座標並安全偏移至海濱單車徑 (${snap.lat.toFixed(5)}, ${snap.lng.toFixed(5)})`);
+    return { lat: snap.lat, lng: snap.lng, shifted: true };
+  }
+  return { lat: nudged.lat, lng: nudged.lng, shifted: true };
+}
 
 const SEARCH_CACHE_KEY = 'hkcp_nominatim_cache_v1';
 const ENTRANCE_CACHE_KEY = 'hkcp_entrance_cache_v1';
@@ -88,9 +145,10 @@ export async function searchHKPlaces(query) {
   if (!q) return [];
 
   const qLower = q.toLowerCase();
-  const localMatches = HK_PRESET_PLACES.filter(
-    (p) => p.name.toLowerCase().includes(qLower) || p.sub.toLowerCase().includes(qLower)
-  ).slice(0, 4);
+  const localMatches = HK_PRESET_PLACES.filter((p) => {
+    if (p.name.toLowerCase().includes(qLower) || p.sub.toLowerCase().includes(qLower)) return true;
+    return Array.isArray(p.keywords) && p.keywords.some((kw) => kw.includes(qLower) || qLower.includes(kw));
+  }).slice(0, 5);
 
   let cache = {};
   try {
@@ -122,23 +180,37 @@ export async function searchHKPlaces(query) {
     if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
     const data = await res.json();
 
-    const remoteItems = data.map((item) => {
-      const displayParts = (item.display_name || '').split(',').map((s) => s.trim());
-      const title = item.name || displayParts[0] || q;
-      const sub = displayParts.slice(1, 4).join(' · ') || '香港';
-      const isCycle = /單車|海濱|長廊|cycle|promenade|park/i.test(title) || item.type === 'cycleway';
-      const isEstate =
-        /灣|苑|邨|閣|居|臺|中心|廣場|豪庭|軒|翠|estate|apartments|residential/i.test(title) ||
-        item.class === 'building' ||
-        item.type === 'residential';
-      return {
-        name: title,
-        sub,
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-        category: isCycle ? 'cycle' : isEstate ? 'estate' : 'landmark'
-      };
-    });
+    const remoteItems = data
+      .filter((item) => {
+        // Strictly block motorways / trunks (Tolo Highway, Tate's Cairn, Tsing Sha, etc.)
+        const isMotorway =
+          item.class === 'highway' &&
+          /^(motorway|trunk|motorway_link|trunk_link)$/i.test(item.type || '');
+        if (isMotorway) return false;
+        const rawTitle = (item.name || (item.display_name || '').split(',')[0] || '').trim();
+        if (FORBIDDEN_HIGHWAY_REGEX.test(rawTitle)) return false;
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        if (isPointNearExpressway(lat, lng, 38)) return false;
+        return true;
+      })
+      .map((item) => {
+        const displayParts = (item.display_name || '').split(',').map((s) => s.trim());
+        const title = item.name || displayParts[0] || q;
+        const sub = displayParts.slice(1, 4).join(' · ') || '香港';
+        const isCycle = /單車|海濱|長廊|cycle|promenade|park/i.test(title) || item.type === 'cycleway';
+        const isEstate =
+          /灣|苑|邨|閣|居|臺|中心|廣場|豪庭|軒|翠|estate|apartments|residential/i.test(title) ||
+          item.class === 'building' ||
+          item.type === 'residential';
+        return {
+          name: title,
+          sub,
+          lat: parseFloat(item.lat),
+          lng: parseFloat(item.lon),
+          category: isCycle ? 'cycle' : isEstate ? 'estate' : 'landmark'
+        };
+      });
 
     cache[qLower] = { ts: Date.now(), items: remoteItems };
     try {
@@ -159,8 +231,14 @@ export async function searchHKPlaces(query) {
 function mergeUniquePlaces(localList, remoteList) {
   const merged = [...localList];
   for (const item of remoteList) {
+    const itemLower = (item.name || '').toLowerCase();
     const dup = merged.some(
-      (m) => haversineMeters(m.lat, m.lng, item.lat, item.lng) < 80 || m.name === item.name
+      (m) =>
+        haversineMeters(m.lat, m.lng, item.lat, item.lng) < 120 ||
+        m.name === item.name ||
+        (m.verifiedGate &&
+          Array.isArray(m.keywords) &&
+          m.keywords.some((kw) => itemLower.includes(kw)))
     );
     if (!dup) merged.push(item);
   }
@@ -250,7 +328,10 @@ out body;
       if (Array.isArray(json.elements)) {
         for (const el of json.elements) {
           if (!Number.isFinite(el.lat) || !Number.isFinite(el.lon)) continue;
+          // Reject any candidate located on/near an expressway (e.g. Tolo Highway)
+          if (isPointNearExpressway(el.lat, el.lon, 45)) continue;
           const tags = el.tags || {};
+          if (/^(motorway|trunk|motorway_link|trunk_link)$/i.test(tags.highway || '')) continue;
           let kind = 'gate';
           let baseScore = 55;
           let label = '屋苑／大廈閘口';
