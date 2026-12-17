@@ -1258,34 +1258,53 @@ class CyclePilotApp {
 
     this.state.userLocation = { ...this.state.userLocation, lat, lng, heading, speedKmh };
     this.mapEngine.updateUserLocation(lat, lng, heading, true);
-    const projectedRemDist = this.mapEngine.updateRouteProgress(lat, lng);
+    const routeProgress = this.mapEngine.updateRouteProgress(lat, lng);
 
-    const steps = route.steps;
-    let idx = this.state.currentStepIdx;
-    if (idx < steps.length - 1) {
-      const nextStep = steps[idx + 1];
-      const distToNext = haversineMeters(lat, lng, nextStep.location.lat, nextStep.location.lng);
+    // Unified single-source-of-truth remaining & traveled distance from fullRouteCoordinates
+    const endPt = route.waypoints[route.waypoints.length - 1];
+    const remDist =
+      routeProgress !== null
+        ? routeProgress.remainingMeters
+        : remainingMeters !== null
+        ? remainingMeters
+        : haversineMeters(lat, lng, endPt.lat, endPt.lng);
+    const traveledDist =
+      routeProgress !== null
+        ? routeProgress.traveledMeters
+        : Math.max(0, (route.totalDistanceMeters || 0) - remDist);
 
-      if (distToNext <= 55 && !this.state.announcedSteps.has(idx + 1)) {
-        this.state.announcedSteps.add(idx + 1);
-        const spokenDist = distToNext < 20 ? '前方' : `前方 ${Math.round(distToNext / 10) * 10} 米`;
-        this.voice.speak(`${spokenDist}${nextStep.instruction}`, {
-          key: `step-${idx + 1}`,
-          vibrate: [100, 50, 100]
-        });
-      }
-
-      if (distToNext <= 18) {
-        this.state.currentStepIdx = idx + 1;
-        idx = this.state.currentStepIdx;
+    // Find next upcoming step along the exact same unified polyline distance
+    const steps = route.steps || [];
+    let upcomingIdx = steps.length - 1;
+    for (let i = 1; i < steps.length; i++) {
+      const stepAt = Number.isFinite(steps[i].routeDistMeters) ? steps[i].routeDistMeters : Infinity;
+      if (stepAt > traveledDist + 12) {
+        upcomingIdx = i;
+        break;
       }
     }
+    this.state.currentStepIdx = Math.max(0, upcomingIdx - 1);
 
-    const activeStep = steps[Math.min(idx + 1, steps.length - 1)] || steps[idx];
-    const afterStep = steps[Math.min(idx + 2, steps.length - 1)];
-    const distToActive = haversineMeters(lat, lng, activeStep.location.lat, activeStep.location.lng);
+    const activeStep = steps[upcomingIdx] || steps[steps.length - 1];
+    const afterStep = steps[upcomingIdx + 1] || null;
 
-    this._updateNavBanner(activeStep, afterStep !== activeStep ? afterStep : null, distToActive);
+    // Guarantee: distance to next turn is ALWAYS <= total remaining distance!
+    const rawStepDist = Number.isFinite(activeStep?.routeDistMeters)
+      ? Math.max(0, activeStep.routeDistMeters - traveledDist)
+      : remDist;
+    const distToActive = Math.min(remDist, rawStepDist);
+
+    // Voice prompt within 55m of upcoming turn / waypoint
+    if (activeStep && distToActive <= 55 && !this.state.announcedSteps.has(upcomingIdx)) {
+      this.state.announcedSteps.add(upcomingIdx);
+      const spokenDist = distToActive < 20 ? '前方' : `前方 ${Math.round(distToActive / 10) * 10} 米`;
+      this.voice.speak(`${spokenDist}${activeStep.instruction}`, {
+        key: `step-${upcomingIdx}`,
+        vibrate: [100, 50, 100]
+      });
+    }
+
+    this._updateNavBanner(activeStep, afterStep, distToActive);
 
     const hazard = this.mapEngine.findNearestHazard(lat, lng, 50);
     if (hazard) {
@@ -1307,20 +1326,13 @@ class CyclePilotApp {
       this.dom.navHazardAlert.classList.add('hidden');
     }
 
-    const endPt = route.waypoints[route.waypoints.length - 1];
-    const remDist =
-      remainingMeters !== null
-        ? remainingMeters
-        : projectedRemDist !== null
-        ? projectedRemDist
-        : haversineMeters(lat, lng, endPt.lat, endPt.lng);
     const speedForEta = Math.max(10, speedKmh > 4 ? speedKmh : this.state.cruiseSpeedKmh);
     const remMin = Math.max(1, Math.round((remDist / 1000 / speedForEta) * 60));
     const etaDate = new Date(Date.now() + remMin * 60000);
     const etaStr = `${String(etaDate.getHours()).padStart(2, '0')}:${String(etaDate.getMinutes()).padStart(2, '0')}`;
 
     this.dom.navSpeedVal.textContent = String(Math.max(0, Math.round(speedKmh)));
-    this.dom.navRemDist.textContent = formatShortKm(remDist);
+    this.dom.navRemDist.textContent = formatDistanceHK(remDist);
     this.dom.navRemMin.textContent = `${remMin} 分鐘`;
     this.dom.navEtaTime.textContent = etaStr;
     this.dom.navWaypointProgress.textContent = `前往：${endPt.name || '終點'}`;

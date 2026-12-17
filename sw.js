@@ -5,18 +5,18 @@
  * - Cache-First for MapLibre / Turf CDN & Stale-While-Revalidate for OpenFreeMap tiles
  */
 
-const CACHE_NAME = 'hk-cyclepilot-v10';
-const RUNTIME_CACHE = 'hk-cyclepilot-v10-runtime';
+const CACHE_NAME = 'hk-cyclepilot-v11';
+const RUNTIME_CACHE = 'hk-cyclepilot-v11-runtime';
 
 const STATIC_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/style.css?v=11',
+  './css/style.css?v=12',
   './js/voice.js',
   './js/routing.js',
   './js/map.js',
-  './js/app.js?v=11',
+  './js/app.js?v=12',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

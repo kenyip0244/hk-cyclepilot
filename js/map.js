@@ -1284,7 +1284,16 @@ out geom;
     this.map.getSource('route-traveled')?.setData(this.traveledRouteGeoJSON);
     this.map.getSource('route-remaining')?.setData(this.remainingRouteGeoJSON);
 
-    // Compute exact remaining distance along polyline
+    // Compute exact traveled & remaining distance from the single unified fullRouteCoords polyline
+    let traveledMeters = 0;
+    for (let i = 1; i < traveledCoords.length; i++) {
+      traveledMeters += haversineMeters(
+        traveledCoords[i - 1][1],
+        traveledCoords[i - 1][0],
+        traveledCoords[i][1],
+        traveledCoords[i][0]
+      );
+    }
     let remMeters = 0;
     for (let i = 1; i < remainingCoords.length; i++) {
       remMeters += haversineMeters(
@@ -1294,7 +1303,11 @@ out geom;
         remainingCoords[i][0]
       );
     }
-    return remMeters;
+    return {
+      traveledMeters,
+      remainingMeters: remMeters,
+      totalMeters: traveledMeters + remMeters
+    };
   }
 
   /**

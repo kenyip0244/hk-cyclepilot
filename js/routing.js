@@ -128,13 +128,13 @@ export function formatDistanceHK(meters) {
     const rounded = meters < 50 ? Math.max(5, Math.round(meters / 5) * 5) : Math.round(meters / 10) * 10;
     return `${rounded} 米`;
   }
-  return `${(meters / 1000).toFixed(2)} 公里`;
+  return `${(meters / 1000).toFixed(1)} 公里`;
 }
 
 export function formatShortKm(meters) {
-  if (!Number.isFinite(meters)) return '-- km';
-  if (meters < 1000) return `${Math.round(meters)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+  if (!Number.isFinite(meters) || meters < 0) return '0 米';
+  if (meters < 1000) return `${Math.round(meters)} 米`;
+  return `${(meters / 1000).toFixed(1)} 公里`;
 }
 
 /* ============================================================================
@@ -600,27 +600,50 @@ function emptyFC() {
 }
 
 /* ============================================================================
-   3. CLIENT-SIDE CYCLEWAY A* GRAPH ROUTER (45m CROSSING / GAP BRIDGING)
+   3. CLIENT-SIDE CYCLEWAY A* GRAPH ROUTER (30m DENSIFY + 35m/60m ALL-NODE BRIDGE)
    ============================================================================ */
-function buildCyclewayGraph(dedicatedTracks, sharedTracks = []) {
-  const totalFeatureSig = dedicatedTracks.length * 100000 + sharedTracks.length;
+function densifyCoords(coords, maxSegmentMeters = 30) {
+  if (!coords || coords.length < 2) return coords || [];
+  const out = [coords[0]];
+  for (let i = 1; i < coords.length; i++) {
+    const prev = coords[i - 1];
+    const cur = coords[i];
+    const d = haversineMeters(prev[1], prev[0], cur[1], cur[0]);
+    if (d > maxSegmentMeters) {
+      const steps = Math.ceil(d / maxSegmentMeters);
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+function buildCyclewayGraph(dedicatedTracks, sharedTracks = [], bridgeMeters = 35) {
+  const totalFeatureSig = `${dedicatedTracks.length}_${sharedTracks.length}_${bridgeMeters}`;
   if (cachedCyclewayGraph && cachedGraphFeatureCount === totalFeatureSig) {
     return cachedCyclewayGraph;
   }
 
-  const nodes = []; // { id, lng, lat, trackId, edges: [{ to, weight, name }] }
+  const nodes = []; // { id, lng, lat, trackIds: Set, edges: [{ to, weight, name }] }
   const nodeKeyMap = new Map();
-  const cellIndex = new Map(); // spatial grid ~48m cells for 45m crossing bridging
-  const CELL_SIZE = 0.00045;
+  const cellIndex = new Map();
+  const CELL_SIZE = bridgeMeters > 45 ? 0.00062 : 0.00038;
 
   const getCellKey = (lng, lat) => `${Math.floor(lng / CELL_SIZE)}_${Math.floor(lat / CELL_SIZE)}`;
 
   const getOrCreateNode = (lng, lat, trackId) => {
-    // Merge vertices within ~1m
-    const key = `${Math.round(lng * 100000)}_${Math.round(lat * 100000)}`;
-    if (nodeKeyMap.has(key)) return nodeKeyMap.get(key);
+    // Merge vertices within ~1.5m
+    const key = `${Math.round(lng * 80000)}_${Math.round(lat * 80000)}`;
+    if (nodeKeyMap.has(key)) {
+      const existingId = nodeKeyMap.get(key);
+      nodes[existingId].trackIds.add(trackId);
+      return existingId;
+    }
     const id = nodes.length;
-    const node = { id, lng, lat, trackId, edges: [] };
+    const node = { id, lng, lat, trackIds: new Set([trackId]), edges: [] };
     nodes.push(node);
     nodeKeyMap.set(key, id);
 
@@ -636,17 +659,16 @@ function buildCyclewayGraph(dedicatedTracks, sharedTracks = []) {
     nodes[v].edges.push({ to: u, weight, name });
   };
 
-  const endpoints = [];
   let trackCounter = 0;
 
   const ingestTrackList = (trackList, weightMultiplier) => {
     for (const tr of trackList) {
       const tid = trackCounter++;
+      const dense = densifyCoords(tr.coords, 30);
       let prevId = null;
-      for (let i = 0; i < tr.coords.length; i++) {
-        const [lng, lat] = tr.coords[i];
+      for (let i = 0; i < dense.length; i++) {
+        const [lng, lat] = dense[i];
         const id = getOrCreateNode(lng, lat, tid);
-        if (i === 0 || i === tr.coords.length - 1) endpoints.push(id);
         if (prevId !== null && prevId !== id) {
           const d = haversineMeters(nodes[prevId].lat, nodes[prevId].lng, lat, lng);
           addEdge(prevId, id, d * weightMultiplier, tr.name);
@@ -661,33 +683,54 @@ function buildCyclewayGraph(dedicatedTracks, sharedTracks = []) {
   // Shared waterfront/estate cycle links: slight 1.25x weight so dedicated green tracks win
   ingestTrackList(sharedTracks, 1.25);
 
-  // CRITICAL: Auto-bridge HK road crossings, zebra crossings & estate gates within 45m (weight = d * 1.5)
-  const BRIDGE_METERS = 45;
+  // Bridge ANY nearby nodes across different tracks within `bridgeMeters` (parallel lanes, crossings, junctions)
+  // Weight = straight-line distance * 1.8; cap to closest 3 cross-track neighbors per node for speed
   const bridgedPairs = new Set();
-  for (const epId of endpoints) {
-    const ep = nodes[epId];
-    const cx = Math.floor(ep.lng / CELL_SIZE);
-    const cy = Math.floor(ep.lat / CELL_SIZE);
+  const sharesTrack = (a, b) => {
+    for (const t of a.trackIds) {
+      if (b.trackIds.has(t)) return true;
+    }
+    return false;
+  };
+
+  for (let u = 0; u < nodes.length; u++) {
+    const nu = nodes[u];
+    const cx = Math.floor(nu.lng / CELL_SIZE);
+    const cy = Math.floor(nu.lat / CELL_SIZE);
+    const nearby = [];
+
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const bucket = cellIndex.get(`${cx + dx}_${cy + dy}`);
         if (!bucket) continue;
-        for (const otherId of bucket) {
-          if (otherId === epId) continue;
-          const pairKey = epId < otherId ? `${epId}_${otherId}` : `${otherId}_${epId}`;
-          if (bridgedPairs.has(pairKey)) continue;
-          const d = haversineMeters(ep.lat, ep.lng, nodes[otherId].lat, nodes[otherId].lng);
-          if (d <= BRIDGE_METERS) {
-            bridgedPairs.add(pairKey);
-            addEdge(epId, otherId, d * 1.5, '單車徑過路處');
+        for (const v of bucket) {
+          if (v <= u) continue;
+          const nv = nodes[v];
+          if (sharesTrack(nu, nv)) continue;
+          const d = haversineMeters(nu.lat, nu.lng, nv.lat, nv.lng);
+          if (d <= bridgeMeters) {
+            nearby.push({ v, d });
           }
+        }
+      }
+    }
+
+    if (nearby.length > 0) {
+      nearby.sort((a, b) => a.d - b.d);
+      const limit = Math.min(3, nearby.length);
+      for (let k = 0; k < limit; k++) {
+        const { v, d } = nearby[k];
+        const pairKey = `${u}_${v}`;
+        if (!bridgedPairs.has(pairKey)) {
+          bridgedPairs.add(pairKey);
+          addEdge(u, v, d * 1.8, '單車徑過路處');
         }
       }
     }
   }
 
   console.log(
-    `[Routing] Built Local Cycleway Graph: ${nodes.length} nodes, ${bridgedPairs.size} crossing bridges (<=45m)`
+    `[Routing] Built Densified Cycleway Graph (<=30m nodes, <=${bridgeMeters}m cross-bridges): ${nodes.length} nodes, ${bridgedPairs.size} bridges`
   );
 
   cachedCyclewayGraph = { nodes, cellIndex, CELL_SIZE };
@@ -1185,10 +1228,10 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     return { ...pt, origLat: pt.lat, origLng: pt.lng, snapped: false };
   });
 
-  // Build Local Cycleway A* Graph (45m crossing bridge) once when in cycle_track mode
-  const localGraph =
+  // Build Local Cycleway A* Graph (30m densified nodes + 35m cross-bridges) once in cycle_track mode
+  const localGraph35 =
     mode === 'cycle_track' && indexedDedicated.length > 0
-      ? buildCyclewayGraph(indexedDedicated, indexedShared)
+      ? buildCyclewayGraph(indexedDedicated, indexedShared, 35)
       : null;
 
   const combinedCoords = [];
@@ -1201,13 +1244,30 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     const toAnchor = anchors[legIdx + 1];
     let legResult = null;
 
-    // Engine A (PRIMARY for cycle_track): Local Cycleway Graph A* Router (S_cycle -> E_cycle)
-    if (mode === 'cycle_track' && localGraph) {
+    // Engine A (PRIMARY for cycle_track): Local Cycleway Graph A* Router with Detour Sanity Check
+    if (mode === 'cycle_track' && localGraph35) {
       const directDist = haversineMeters(fromAnchor.lat, fromAnchor.lng, toAnchor.lat, toAnchor.lng);
-      const localPath = findLocalCyclewayPath(localGraph, fromAnchor, toAnchor);
-      if (localPath && localPath.coords.length >= 2 && localPath.distanceMeters <= Math.max(900, directDist * 3.2)) {
+      const maxSaneDist = directDist * 2.8 + 800;
+
+      let localPath = findLocalCyclewayPath(localGraph35, fromAnchor, toAnchor);
+      if (!localPath || localPath.distanceMeters > maxSaneDist) {
+        if (localPath) {
+          console.warn(
+            `[Routing] 熔斷攔截異常繞路（A* ${Math.round(localPath.distanceMeters)}m > 上限 ${Math.round(maxSaneDist)}m），改以 60m 過路容差重算`
+          );
+        }
+        const localGraph60 = buildCyclewayGraph(indexedDedicated, indexedShared, 60);
+        const retryPath = findLocalCyclewayPath(localGraph60, fromAnchor, toAnchor);
+        if (retryPath && retryPath.distanceMeters <= maxSaneDist) {
+          localPath = retryPath;
+        } else {
+          localPath = null;
+        }
+      }
+
+      if (localPath && localPath.coords.length >= 2) {
         console.log(
-          `[Routing] Using Local Cycleway Graph (第 ${legIdx + 1} 段純單車徑主幹 ${Math.round(localPath.distanceMeters)}m)`
+          `[Routing] Using Local Cycleway Graph (第 ${legIdx + 1} 段純單車徑主幹 ${Math.round(localPath.distanceMeters)}m，直線 ${Math.round(directDist)}m)`
         );
         const legSteps = buildStepsFromCyclewayCoords(localPath.coords, legIdx, totalLegs, waypointNames);
         legResult = {
@@ -1268,6 +1328,48 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     allSteps.push(...legResult.steps);
   }
 
+  // Compute unified exact polyline total distance & attach monotonic `routeDistMeters` to every step
+  const cumRouteDist = [0];
+  for (let i = 1; i < combinedCoords.length; i++) {
+    cumRouteDist.push(
+      cumRouteDist[i - 1] +
+        haversineMeters(combinedCoords[i - 1][1], combinedCoords[i - 1][0], combinedCoords[i][1], combinedCoords[i][0])
+    );
+  }
+  const exactTotalRouteMeters = Math.round(cumRouteDist[cumRouteDist.length - 1] || totalDistanceMeters);
+
+  let lastAssignedDist = 0;
+  allSteps.forEach((step, sIdx) => {
+    if (sIdx === 0) {
+      step.routeDistMeters = 0;
+      return;
+    }
+    if (sIdx === allSteps.length - 1) {
+      step.routeDistMeters = exactTotalRouteMeters;
+      return;
+    }
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < combinedCoords.length; i++) {
+      if (cumRouteDist[i] < lastAssignedDist - 5) continue;
+      const d = haversineMeters(step.location.lat, step.location.lng, combinedCoords[i][1], combinedCoords[i][0]);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    step.routeDistMeters = Math.max(lastAssignedDist, Math.round(cumRouteDist[bestIdx] || lastAssignedDist));
+    lastAssignedDist = step.routeDistMeters;
+  });
+
+  // Sync each step's display distanceMeters to match exact polyline delta
+  for (let sIdx = 0; sIdx < allSteps.length - 1; sIdx++) {
+    allSteps[sIdx].distanceMeters = Math.max(
+      0,
+      allSteps[sIdx + 1].routeDistMeters - allSteps[sIdx].routeDistMeters
+    );
+  }
+
   // Step 3: Real Turf.js <= 12m spatial cycleway coverage + Road Warning segments
   const realCoverage = computeRealCyclewayCoverage(
     combinedCoords,
@@ -1283,10 +1385,10 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
       ? Math.max(10, cruiseSpeedKmh * 0.96)
       : cruiseSpeedKmh;
 
-  const estimatedMinutes = Math.max(1, Math.round((totalDistanceMeters / 1000 / effectiveSpeed) * 60));
+  const estimatedMinutes = Math.max(1, Math.round((exactTotalRouteMeters / 1000 / effectiveSpeed) * 60));
 
   console.log(
-    `[HK CyclePilot] 真實空間覆蓋率計算：${realCoverage.coveragePct}%（單車徑 ${realCoverage.cycleDistMeters}m / 總長 ${realCoverage.totalDistMeters}m，一般馬路接駁段 ${realCoverage.roadWarningGeoJSON.features.length} 處）`
+    `[HK CyclePilot] 真實空間覆蓋率計算：${realCoverage.coveragePct}%（單車徑 ${realCoverage.cycleDistMeters}m / 總長 ${exactTotalRouteMeters}m，一般馬路接駁段 ${realCoverage.roadWarningGeoJSON.features.length} 處）`
   );
 
   return {
@@ -1294,7 +1396,7 @@ export async function calculateMultiWaypointRoute(waypoints, options = {}) {
     geometry: { type: 'LineString', coordinates: combinedCoords },
     coordinates: combinedCoords,
     roadWarningGeoJSON: realCoverage.roadWarningGeoJSON,
-    totalDistanceMeters,
+    totalDistanceMeters: exactTotalRouteMeters,
     estimatedMinutes,
     effectiveSpeedKmh: Math.round(effectiveSpeed),
     cycleCoveragePct: realCoverage.coveragePct,
